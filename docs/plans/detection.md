@@ -54,8 +54,8 @@ Apache 2.0). Its detection engine is donated to this project and is the starting
   rewrite.
 - `cairn-rockchip` (Rust): bindings for Rockchip's NPU runtime, video decoder and scaler, loaded with
   `dlopen`, and a probe binary. Only two files import Rustler. On the Green it runs on Rockchip's
-  own kernel: the decoder (MPP) and the scaler (RGA) are drivers of that kernel, and a frame stays
-  on the device from the decoder to the NPU. Its profile for the RK3566 requires the hardware
+  own kernel: the decoder (MPP) and the scaler (RGA) are drivers of that kernel, and the scaler
+  takes the decoder's frame without a copy. Its profile for the RK3566 requires the hardware
   decoder, so that decoding does not take the CPU cores that the rest needs
   (`docs/npu-rknn.md`, `priv/profiles/rk3566-tier1.yml`).
 - Tooling (Python): model export, quantisation, parity checks and COCO scoring
@@ -197,9 +197,9 @@ pub trait Backend: Send {
 A board registers a backend through a `Provider`: its descriptor, its open function and the number
 of contexts to hold, so that passes for several cameras can run at once.
 
-`run` takes a tensor in host memory. Cairn's Rockchip code hands a frame that stays on the device
-to the NPU through calls of its own, beside this trait. How a `Frame::Device` reaches inference
-in the module host is open question 13.
+`run` takes a tensor in host memory. Cairn's Rockchip code copies the scaled frame into the NPU's
+input. It can also hand the scaler's buffer to the NPU through calls of its own, beside this
+trait. How a `Frame::Device` reaches inference in the module host is open question 13.
 
 Besides the chain, the module host:
 
@@ -392,8 +392,8 @@ under Home Assistant OS. A virtual machine needs the graphics device passed thro
 reports when it is not.
 
 **Rockchip (Home Assistant Green).** The module depends on Rockchip's own kernel. It uses that
-kernel's NPU driver, and its decoder (MPP) and scaler (RGA) drivers, so that a frame stays on the
-device from the decoder to the NPU. Home Assistant OS builds the Green's image from a mainline
+kernel's NPU driver, and its decoder (MPP) and scaler (RGA) drivers, so that decoding and scaling
+run on the board's hardware. Home Assistant OS builds the Green's image from a mainline
 kernel, which has none of the three. The route is being worked out with the Home Assistant OS
 maintainers (see home-assistant/operating-system#3089). The module is built from Cairn's Rockchip
 code so it is ready when the kernel is. Until then a Green records, uses the camera's own events
@@ -480,9 +480,9 @@ Does not come along:
 9. **No silent fallback.** A module that cannot use its hardware says why, and the server plans
    without it. Reason: a slow path that looks like a fast one breaks the plan.
 10. **The Rockchip module depends on Rockchip's own kernel,** for the NPU, the decoder and the
-    scaler. Reason: Cairn's code keeps a frame on the device from the decoder to the NPU through
-    these drivers, and decoding in software takes the CPU cores that the rest of the server needs.
-    No other module depends on it.
+    scaler. Reason: Cairn's code decodes and scales on the board's hardware through these
+    drivers, and decoding in software takes the CPU cores that the rest of the server needs. No
+    other module depends on it.
 
 ## Steps
 
@@ -601,8 +601,9 @@ Does not come along:
     module is a process.
 13. **Device frames into inference.** `Backend::run` takes a tensor in host memory. Options: copy
     a device frame to host memory before the pass, or give `Backend` an input path for device
-    buffers, as Cairn's Rockchip code has beside the trait. Decided with a measurement when the
-    Rockchip module is built (step 15).
+    buffers, as Cairn's Rockchip code has beside the trait. Cairn measured both on the RK3566:
+    handing over the scaler's buffer saved about 1 ms per frame, some 2 %, and its chain copies.
+    Decided with a measurement when the Rockchip module is built (step 15).
 
 ## Later, and what this must not block
 
