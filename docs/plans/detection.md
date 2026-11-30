@@ -37,10 +37,9 @@ decides how much it can analyse.
   AV Analysis in the 1.7 draft). They are not on certified cameras today.
 - Home Assistant OS enables the Intel NPU driver for x86-64 boards
   (home-assistant/operating-system#4816). On the Home Assistant Green, Home Assistant OS does not
-  ship an NPU driver today (see "First modules" below). Its kernel for the Green is a mainline
-  kernel. It builds the mainline kernel's video decoder and scaler drivers for Rockchip chips
-  (`hantro`, `rkvdec`, `rockchip-rga`), not the decoder and scaler drivers of Rockchip's own
-  kernel.
+  ship an NPU driver today (see "First modules" below). Its image for the Green is built from a
+  mainline kernel. That kernel has decoder and scaler drivers of its own (`hantro`, `rkvdec`,
+  `rockchip-rga`), which Rockchip's decoder and scaler libraries do not use.
 
 **In Cairn** (https://github.com/bbangert/cairn-nvr and https://github.com/bbangert/cairn-rockchip,
 Apache 2.0). Its detection engine is donated to this project and is the starting point.
@@ -378,7 +377,7 @@ NanoDet-Plus and PP-PicoDet.
 |---|---|---|---|
 | CPU | software (FFmpeg) | ONNX Runtime, CPU | MVP |
 | Intel graphics | Quick Sync or VAAPI through FFmpeg | OpenVINO (graphics, or the NPU on Intel Core Ultra) | MVP |
-| Rockchip (Home Assistant Green) | software to start with | RKNN | MVP, depends on the driver |
+| Rockchip (Home Assistant Green) | Rockchip's decoder and scaler (MPP, RGA) | RKNN | MVP, depends on Rockchip's kernel |
 | Qualcomm QCS6490 class | to be settled | QNN, through ONNX Runtime's QNN execution provider | Later |
 | Hailo (for example the Raspberry Pi AI HAT+) | software | HailoRT | Later |
 | NVIDIA | NVDEC | CUDA or TensorRT | Later |
@@ -392,15 +391,16 @@ generic x86-64 19.9%, https://analytics.home-assistant.io/). The stack is open a
 under Home Assistant OS. A virtual machine needs the graphics device passed through; the module
 reports when it is not.
 
-**Rockchip (Home Assistant Green).** NPU detection on the Green needs a kernel driver that Home
-Assistant OS does not ship today. The route is being worked out with the Home Assistant OS
+**Rockchip (Home Assistant Green).** The module depends on Rockchip's own kernel. It uses that
+kernel's NPU driver, and its decoder (MPP) and scaler (RGA) drivers, so that a frame stays on the
+device from the decoder to the NPU. Home Assistant OS builds the Green's image from a mainline
+kernel, which has none of the three. The route is being worked out with the Home Assistant OS
 maintainers (see home-assistant/operating-system#3089). The module is built from Cairn's Rockchip
-code so it is ready when the driver is. Until then a Green records, uses the camera's own events
+code so it is ready when the kernel is. Until then a Green records, uses the camera's own events
 and detects on the CPU. That baseline ships in any case.
 
-Cairn's Rockchip code also decodes and scales on the board's hardware, through Rockchip's MPP and
-RGA. That takes two more drivers of Rockchip's kernel that Home Assistant OS does not ship. How
-the module decodes on a Green is open question 10.
+No other module depends on this kernel. The CPU module runs on every box, a Raspberry Pi and a
+virtual machine included, and the Intel module runs on what Home Assistant OS ships today.
 
 Rockchip's NPU runtime (`librknnrt`) is a closed library. The module loads it with `dlopen`.
 Whether it may be shipped inside the module or must be downloaded at first start is an open
@@ -479,6 +479,10 @@ Does not come along:
    pass every CPU check and only show on the accelerator.
 9. **No silent fallback.** A module that cannot use its hardware says why, and the server plans
    without it. Reason: a slow path that looks like a fast one breaks the plan.
+10. **The Rockchip module depends on Rockchip's own kernel,** for the NPU, the decoder and the
+    scaler. Reason: Cairn's code keeps a frame on the device from the decoder to the NPU through
+    these drivers, and decoding in software takes the CPU cores that the rest of the server needs.
+    No other module depends on it.
 
 ## Steps
 
@@ -528,12 +532,11 @@ Does not come along:
     the substream. Falls back to software decoding per stream and says so in `stats`.
 15. **[hardware] Rockchip module.** The RKNN module from Cairn's Rockchip code: runtime loaded
     with `dlopen` and fetched at first start, models compiled for the RK3566, its hardware profile
-    for the RK3566 with budgets measured on this module, software decoding to start with. Passes
-    the conformance kit on a Green once the driver is available.
-16. **[os] NPU, decoder and scaler drivers on the Green.** Work out the route with the Home
-    Assistant OS maintainers: the NPU driver (home-assistant/operating-system#3089), and the
-    drivers that hardware decoding and scaling need (open question 10). Test the Rockchip module
-    on it. Tracking issue.
+    for the RK3566 with budgets measured on this module, decoding and scaling through MPP and
+    RGA. Passes the conformance kit on a Green once Rockchip's kernel is available there.
+16. **[os] Rockchip's kernel on the Green.** Work out the route with the Home Assistant OS
+    maintainers to the NPU, decoder and scaler drivers of Rockchip's kernel on a Green
+    (home-assistant/operating-system#3089), and test the Rockchip module on it. Tracking issue.
 17. **[frontend] Detection status in the interface.** Per camera: what the box does now
     ("Detection: on motion, person and vehicle") and, when it stepped down, why. No settings.
 18. **[server] Map COCO classes to the tier 1 labels.** One table in the engine from COCO class
@@ -582,15 +585,13 @@ Does not come along:
    provider, which reuses the engine from Cairn?
 9. **Headroom.** Which share of measured capacity does the planner use, and how long does it wait
    before it steps up again? A starting value comes from runs on real hosts.
-10. **Rockchip decoding.** How the module decodes and scales the substream on a Green is not
-    settled. Decoding in software takes CPU cores that the rest of the server needs. Options:
-    Rockchip's own decoder and scaler drivers (MPP, RGA) in Home Assistant OS next to the NPU
-    driver, which Cairn's code uses as it is; the mainline kernel's decoder and scaler drivers
-    through V4L2, which Home Assistant OS already builds and which need a decode stage of their
-    own; or software decoding with fewer cameras. Whether the mainline drivers work on a Green,
-    and whether their frames reach the NPU without a copy, has to be checked. Decided with the
-    Home Assistant OS maintainers (step 16) and by a measurement on a Green. Until then the module
-    decodes in software.
+10. **Rockchip's kernel on the Green.** The Rockchip module needs the NPU, decoder and scaler
+    drivers of Rockchip's kernel, and Home Assistant OS builds the Green's image from a mainline
+    kernel. How these drivers reach a Green is worked out with the Home Assistant OS maintainers
+    (step 16). The fallback, if only the NPU driver comes: decode through the mainline kernel's
+    decoder and scaler drivers (V4L2), which Home Assistant OS already builds and which need a
+    decode stage of their own, or decode in software with fewer cameras. Either has to be
+    measured on a Green. Until then a Green detects on the CPU.
 11. **Runners with hardware.** Who hosts CI runners with an Intel host and a Green, so that hardware
     modules run the kit on every release?
 12. **Linking a module into the server.** The `Detector` trait allows it. It saves the copy of the

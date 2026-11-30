@@ -150,7 +150,7 @@ Labels and zones follow Matter's tag lists. The Matter 1.7 draft adds an [AV Ana
 |---|---|---|---|
 | CPU (ONNX Runtime) | Main repository | MVP | The baseline on every box, with small models. |
 | Intel graphics (Quick Sync, OpenVINO) | Main repository | MVP | Open drivers and runtime. About half of the Home Assistant OS installs in the [analytics](https://analytics.home-assistant.io/) are x86. A virtual machine needs the graphics device passed through. |
-| Home Assistant Green NPU (RK3566) | `camera-assistant-rockchip` | MVP | Cairn has an RKNN backend. It needs a kernel driver for the NPU that Home Assistant OS does not ship today, and Cairn's hardware decoding needs two more; the route is being worked out with the Home Assistant OS maintainers ([operating-system#3089](https://github.com/home-assistant/operating-system/issues/3089)). Until then the Green uses camera events and the CPU. |
+| Home Assistant Green NPU (RK3566) | `camera-assistant-rockchip` | MVP | Cairn has an RKNN backend. It depends on Rockchip's own kernel (its NPU, video decoder and scaler drivers), which Home Assistant OS does not ship for the Green today; the route is being worked out with the Home Assistant OS maintainers ([operating-system#3089](https://github.com/home-assistant/operating-system/issues/3089)). Until then the Green uses camera events and the CPU. |
 | Qualcomm QCS6490-class NPU | `camera-assistant-qualcomm` | After the MVP | Cairn has a QNN backend. Needs Qualcomm's closed runtime. |
 | Hailo, NVIDIA, others | Open to the community | After the MVP | Not started. |
 
