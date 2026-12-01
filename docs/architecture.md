@@ -68,7 +68,7 @@ flowchart LR
 
 The ring holds compressed video only. The recorder and live view pass it on unchanged. Only a detection module decodes video, and only the small substream. A crash in a detection module costs detections, never recordings.
 
-Each camera connection runs in its own worker process, with a watchdog for streams that stall silently and for workers that hang. A worker runs in a sandbox: the code that reads bytes from a camera cannot open or write files. A crash in a worker costs that camera for a moment, never the others. The recorder, storage, events, the API and the web interface run outside the workers. The API and the web interface require authentication.
+Each camera connection runs in its own worker process, with a watchdog for streams that stall silently and for workers that hang. A worker runs in a sandbox: the code that reads a camera's stream cannot open or write files. A crash in a worker costs that camera for a moment, never the others. Uploads from Matter cameras arrive at an endpoint outside the workers, which writes them to disk; whether it checks them in a sandbox is an open question of the Matter plan. The recorder, storage, events, the API and the web interface run outside the workers. The API and the web interface require authentication.
 
 ## Cameras
 

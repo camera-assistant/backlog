@@ -98,7 +98,7 @@ Control runs from Camera Assistant through the Matter Server to the camera. Vide
 **2. Upload endpoint (`ingest::push_av`).**
 
 - An HTTPS server on its own port, separate from the API port, so its TLS settings (client certificates required) never mix with the API's.
-- It hands segments to the recorder, which writes files, so it runs outside the camera workers. Where exactly follows open question 6 of the [server foundation plan](server-foundation.md).
+- It hands segments to the recorder, which writes files, so it runs outside the camera workers. Where exactly follows open question 6 of the [server foundation plan](server-foundation.md). The segments are input from a camera all the same; whether they are checked in a sandbox is open question 12.
 - HTTP/2 and HTTP/1.1. The SDK camera uses HTTP/2; whether real cameras also use HTTP/1.1 is for the spike.
 - Mutual TLS: a client certificate signed by the app's root is required. The fingerprint maps to a camera. An unknown certificate is refused at the TLS layer.
 - The URL given to a camera is `https://<host>:<port>/push/<camera id>/`. The path must end with `/`. The camera id in the path must match the camera of the certificate; a mismatch is refused with 403.
@@ -253,6 +253,7 @@ PushSession {
 9. **Several Camera Assistant installations, or another recorder on the same camera.** Push AV transports are per fabric. Two recorders on one fabric would both need streams from the camera. Out of scope for the preview, but the setup should detect a transport it did not create.
 10. **Pre-roll limits.** The data model has no fixed maximum for `MaxPreRollLen`. A value that conflicts with the key-frame interval is refused, and the camera's buffer size is `MaxContentBufferSize`. How to turn these into the clamp for the per-camera setting is not clear from the research; the spike measures what cameras accept.
 11. **Signalling for the WebRTC fallback.** rocko's WebRTC source makes the offer and leaves the signalling to the client of its control API. Whether the Matter Server's `camera_start_stream` takes an offer from its client and passes the camera's answer and candidates back is not verified. Options: the Matter Server relays an offer made by Camera Assistant; or the camera makes the offer, and the WebRTC source learns to answer one. What decides it: the Matter Server's camera API, agreed with its maintainers together with the Push AV commands.
+12. **Uploaded segments and the sandbox.** A camera worker reads a camera's stream in a sandbox without access to files. The upload endpoint reads segments from a camera outside the workers, because it hands them to the recorder. Mutual TLS limits who can upload: only a camera with a certificate that the app signed. Options: (a) the endpoint and the recorder check uploaded segments in the core services, with size limits and a parser that is fuzzed; (b) a sandboxed process per uploading camera takes the bytes of the upload, checks the segments and passes them on through a pipe, as a camera worker does for a recording. What decides it: the memory of one more process per Matter camera on a Home Assistant Green, and whether TLS can end outside the sandbox while the check of the segments runs inside it.
 
 ## Later, and what this must not block
 

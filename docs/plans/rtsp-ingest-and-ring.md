@@ -333,11 +333,17 @@ Proposed in this plan (to confirm in review):
 4. **[server] H.264 and H.265 to fMP4.** From rocko: the muxer (`ca-mux`) with parameter sets
    in `avcC` and `hvcC`, keyframe detection, `mfhd`, `tfdt` and composition offsets, on frames
    from the ring. This step brings it to the fragment format above: a fragment is cut at
-   keyframes only, where rocko's muxer also cuts every second by default and when a fragment
-   reaches its memory bound (decision 4); `prft` with the wall clock (decision 6); and a new
-   init id with a new init segment at a gap or a change of parameter sets (decision 7), where
-   rocko's muxer puts a gap as a hole in one timeline and ends the recording at a codec
-   change. Tests that feed the sample streams and check the boxes.
+   keyframes, where rocko's muxer also cuts every second by default (decision 4); `prft` with
+   the wall clock (decision 6); and a new init id with a new init segment at a gap or a change
+   of parameter sets (decision 7), where rocko's muxer puts a gap as a hole in one timeline and
+   ends the recording at a codec change. Two points need care. rocko's keyframe detection also
+   takes a frame with an SEI recovery point as a keyframe, whatever its recovery frame count;
+   this step cuts a fragment and starts pre-roll only at an IDR or IRAP picture (open question
+   10). rocko's muxer also ends a fragment that reaches its memory bound, because the frames of
+   an unfinished fragment are outside the limits of the ring and the queue; that bound stays
+   (open question 11). Tests that feed the sample streams and check the boxes, a test with a
+   picture that is not an IDR and has a recovery frame count above zero, and a test with a
+   stream that sends no further keyframe.
 5. **[server] Audio into fMP4.** AAC and Opus as their own track, cut at the same moments as
    the video into fragment pairs. rocko's muxer writes video and audio into one `moof` with one
    init segment for both; this step writes one track per init segment and per fragment
@@ -426,6 +432,25 @@ fragments from the sample streams.
    ceiling). Fixed limits are simpler; a limit that follows the stream matters only for a
    camera that sends frames less often than the fixed limit. What
    decides it: whether such cameras show up among those tested in step 2.
+10. **Cameras that refresh the picture without keyframes.** Some H.264 cameras send no IDR
+    picture after the first one and refresh the picture in parts, marked with an SEI recovery
+    point. A recording that starts at such a point shows a broken picture until the refresh is
+    complete. Options: (a) only an IDR or IRAP picture is a place to cut; the probe warns for a
+    camera that sends none within a few seconds, and the user sets a fixed keyframe interval in
+    the camera; (b) a recovery point is a place to cut as well, and the file says how many
+    frames the picture needs to recover (the `roll` sample group of ISO/IEC 14496-12).
+    Proposal: (a). What decides it: how many of the cameras tested in step 2 offer no fixed
+    keyframe interval.
+11. **A group of pictures larger than the muxer's bound.** The muxer holds a fragment in memory
+    until it is complete, and a camera can send a very long group of pictures, or no further
+    keyframe at all. rocko's muxer ends a fragment at the recording's memory bound (8 MiB by
+    default) and starts the next fragment at a frame that is not a keyframe. Options: (a) keep
+    that: the fragment after the bound continues the group of pictures, is marked as not
+    starting with a keyframe, and never starts a segment file or playback; (b) drop the
+    unfinished group of pictures, report a gap and go on at the next keyframe. (a) keeps the
+    footage and is an exception to decision 4; (b) keeps decision 4 and loses footage. What
+    decides it: how often the cameras tested in step 2 exceed the bound, and what a fragment
+    without a keyframe costs in the recorder and the player.
 
 ## Later, and what this must not block
 

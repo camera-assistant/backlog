@@ -125,13 +125,16 @@ Assistant Supervisor.
   crashes, the process supervisor logs it, reports it to health and starts the worker again after
   a backoff that doubles from 0.5 s to 60 s. The backoff values are a constant in code, not a
   setting.
-- **Watchdogs.** There are two. Inside a worker, the stream watchdog ends a connection that
+- **Watchdogs.** There are three. Inside a worker, the stream watchdog ends a connection that
   delivers nothing for longer than its limit, and the worker connects again. Ingest uses this for
   streams that stall without an error (see the ingest plan for the limits). Between the processes,
   each worker sends its counters every second, and the process supervisor ends a worker that sends
-  nothing for 10 s. This also catches a worker whose runtime is blocked. The core services answer
-  `/health`; when that stops, the container's restart policy, or the app watchdog on Home
-  Assistant OS, starts the server again.
+  nothing for 10 s. This also catches a worker whose runtime is blocked. The process supervisor
+  and the core services have no process above them that watches them. Each runs a watchdog on a
+  thread of its own, outside the async runtime. It reads progress counters and ends the process
+  when its runtime is blocked, so a hang becomes an exit. When the server exits, the container's
+  restart policy starts it again. A restart policy reacts to an exit; it does not look at
+  `/health`. On Home Assistant OS the app watchdog polls `/health` as well.
 - **Demand.** A worker is started only when a consumer needs its stream. In the Preview the
   recorder is the only consumer, so a camera with recording off holds no connection to the camera
   at all. This keeps scarce camera connections free.
@@ -151,7 +154,7 @@ Assistant Supervisor.
 | A camera worker crashes or hangs | That camera connection for a moment, with what its ring held | The process supervisor starts it again after a back-off; it ends a worker that sends nothing for 10 s. Other cameras are untouched. |
 | A detection module crashes | Detections | The server restarts it with a back-off. Recording and the camera's own events carry on (detection plan). |
 | A detection module hangs | Detections | Its health reports a hung call or stops arriving, and the server kills and restarts it (detection plan). |
-| The core services stop responding | Footage until the restart | `/health` stops answering; the container's restart policy or the app watchdog starts the server again. |
+| The process supervisor or the core services hang | Footage until the restart | The watchdog thread of that process ends it, so the hang becomes an exit; the container's restart policy or the app watchdog starts the server again. |
 | A disk fills up | The oldest unprotected footage. New footage on that location, when nothing more can be deleted. | Emergency cleanup deletes the oldest unprotected footage. When only protected or open files are left, the recorder stops writing to that location and the rule for an unavailable primary applies. From the MVP, Home Assistant shows a repair (recorder plan, storage plan). |
 | A copy location goes offline | Nothing, unless retention on the primary deletes a file before it is copied. That copy is then missed. | Its copy queue waits until it is back. Health reports a missed copy (storage plan). |
 | Home Assistant restarts | Running recordings: nothing. Triggers that Home Assistant would have sent in that time, and the event clips they would have started. | The server does not depend on Home Assistant and keeps recording. The integration reconnects when Home Assistant is back. |
@@ -351,7 +354,7 @@ Settled by the project:
 1. **Rust, with a process per camera connection.** A process supervisor starts one sandboxed
    worker process per camera connection; detection modules are separate processes as well.
    Reason: one language for the engine, and a crash, a hang or a hostile stream costs one camera
-   connection, never the others. The code that reads bytes from a camera has no access to files.
+   connection, never the others. The code that reads a camera's stream has no access to files.
    The price is memory per worker, about 15 MiB in rocko's load test.
 2. **Each camera connection in its own worker, with a watchdog for stalled streams and for silent
    workers.** Reason: one camera that stalls or crashes must never stop recording on the others.
@@ -392,9 +395,10 @@ Proposed in this plan (to confirm in review):
    graceful stop on SIGTERM and SIGINT.
 2. **[server] Process supervisor and watchdogs.** From rocko: a worker per camera connection, the
    sandbox, restart with backoff, the end of a silent worker, and the stop order. This step adds
-   the same rules for helper processes, and it measures memory and CPU per worker on a Home
+   the same rules for helper processes, and the watchdog thread outside the async runtime in the
+   process supervisor and in the core services. It measures memory and CPU per worker on a Home
    Assistant Green and a Raspberry Pi, with and without pre-roll. Tests with workers that fail,
-   crash and hang.
+   crash and hang, and with a blocked runtime in the process supervisor.
 3. **[server] Data folder, config store and secrets.** `config.json` with schema version and
    migrations, `secrets.json` with mode 0600, atomic writes, refusal of a newer config.
 4. **[server] Camera registry.** The camera record, validation, credentials split from the
