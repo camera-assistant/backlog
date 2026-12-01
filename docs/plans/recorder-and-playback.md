@@ -5,8 +5,8 @@ is written so a developer or a coding agent can pick up a step and start.
 
 Related plans:
 
-- [Server foundation](server-foundation.md): task supervisor, camera registry, config, API,
-  authentication and signed media links, health.
+- [Server foundation](server-foundation.md): process supervisor and camera workers, camera
+  registry, config, API, authentication and signed media links, health.
 - [RTSP ingest and the ring](rtsp-ingest-and-ring.md): owns the **fragment format** (init
   segment and fMP4 fragment). This plan does not describe it again.
 - [Storage locations](storage-locations.md): owns the **location interface**, the checks of a
@@ -43,6 +43,14 @@ folder, and serves that ([core#192887](https://github.com/home-assistant/core/pu
 Its description says this fixed playback in Safari on iOS, which needs HTTP range requests,
 and fixed seeking in Chrome and Edge.
 
+**In rocko.** The server is built on [rocko](https://github.com/edenhaus/rocko), a media daemon
+for Home Assistant, written in Rust (server foundation plan). Its code has an fMP4 muxer
+(`ca-mux`) that runs in the camera worker, and recordings of a fixed length:
+`recording/create` records for at most one hour by default, with up to five minutes from the
+ring before it, and the worker writes the file into a pipe that a client fetches once over
+HTTP. It has nothing for continuous recording, no index, no retention and no playback of
+stored files.
+
 **In Cairn.** [Cairn](https://github.com/bbangert/cairn-nvr) records event clips. Each clip is
 a file named `{event_id}_{camera}_{timestamp}.mp4`, starting at the first keyframe, cut from
 the in-memory ring, and indexed in SQLite; the index can be rebuilt from the file names. Its
@@ -70,10 +78,22 @@ Media is served with HTTP range requests (`docs/ha-api.md`).
 
 ### The recorder in the server
 
-Per camera, the camera task (server foundation plan) holds one **recorder writer** per recorded
-stream. The writer subscribes to that stream's ring and writes segment files to the primary
-location (storage plan). Long-lived **recorder services** run once in the server: the index, retention,
-emergency cleanup, the maker of event stills and the playback endpoints.
+The segment writer has two halves, one per recorded stream:
+
+- The **muxer** runs in the stream's camera worker (server foundation plan). It reads frames
+  from the stream's ring, turns them into fragments in the format of the ingest plan, and
+  writes them into a pipe.
+- The **recorder writer** reads the pipe outside the worker and writes the segment files to the
+  primary location (storage plan), the index and the events. A worker cannot write files.
+
+A slow disk never stalls the camera: the recording's queue in the worker is bounded, and when
+the recorder reads too slowly, the recording drops to the next keyframe and reports the gap
+(ingest plan, "The ring"). A recording lives in its worker and ends with it. When a worker
+crashes or is started again, the recorder writer closes the open segment files at that point
+and starts the recording again as soon as the worker is back; the break is a gap with a new
+init id. Long-lived **recorder services** run once in the server: the index,
+retention, emergency cleanup, the maker of event stills and the playback endpoints. Where the
+recorder writer and these services run is open question 6 of the server foundation plan.
 
 ### The segment file
 
@@ -90,7 +110,7 @@ plan, unchanged.
   - it reaches the target length (open question 1; proposal: about one minute);
   - the init id changes (a codec change or a gap; see the ingest plan);
   - recording of the stream stops (event ended in `events` mode, mode changed, camera stopped);
-  - the writer lost fragments because it fell behind (the ring's lagged signal).
+  - the recording fell behind and reported a gap (ingest plan, "The ring").
 - Because every video fragment starts with a keyframe, every segment starts with a keyframe and
   can be played on its own.
 - While a file is open, the writer appends one fragment at a time. It flushes after each
@@ -160,8 +180,9 @@ The registry's `recording.mode` per camera:
 | `events` | Stream kept open so the ring has pre-roll | Segment files only while an event is open, from pre-roll to post-roll |
 | `continuous` | Stream kept open | Segment files all the time; events mark time ranges in them |
 
-- In `events` mode, when an event opens, the writer subscribes to the ring with
-  `Back(pre_roll)` and writes until the event closes plus the post-roll. A new event that opens
+- In `events` mode, when an event opens, the recorder starts a recording in the worker that
+  subscribes to the ring with `Back(pre_roll)`, and writes until the event closes plus the
+  post-roll. A new event that opens
   before the post-roll ends continues the same run of files. Pre-roll comes from the camera's
   registry field `recording.pre_roll`, which the web interface shows as a setting; post-roll is
   a fixed value in the Preview (open question 3).
@@ -365,17 +386,27 @@ Proposed in this plan (to confirm in review):
 
 ## Steps
 
-1. **[server] Segment file writer.** Subscribe to the ring, write files in the layout above
-   through the location interface, close them by the rules above, flush and sync. Tests with
-   fragments from the sample streams of the ingest plan.
+1. **[server] Segment file writer.** Both halves. In the camera worker: a recording that
+   subscribes to the ring and runs the muxer into a pipe (from rocko; the muxer's changes to
+   the fragment format are steps 4 and 5 of the ingest plan). Outside the worker: read the
+   pipe, write files in the layout above through the location interface, close them by the
+   rules above, flush and sync. rocko's code hands the pipe to a client that fetches it once
+   over HTTP; this step has the recorder writer read it instead, in the process that open
+   question 6 of the server foundation plan settles. Tests with fragments from the sample
+   streams of the ingest plan, and with a reader slower than the camera.
 2. **[server] The index.** Schema with migrations, writes from the writer, queries for spans
    and for fragments of a time range.
 3. **[server] Recovery and rebuild.** Repair of open files at start, and the full rebuild from
    the files on all locations. Tests that delete the index, cut files in half and put the same
    file on two locations.
 4. **[server] Recording modes and the event lifecycle.** Off, events and continuous; demand on
-   the ring; pre-roll, post-roll and the maximum event length; `open_event`, `update_event`,
-   `close_event`; the event files; `recording_state`.
+   the stream's worker; pre-roll, post-roll and the maximum event length; `open_event`,
+   `update_event`, `close_event`; the event files; `recording_state`. rocko's recordings run
+   for a fixed length (at most one hour by default). Continuous mode, and an event that is
+   extended while it is open, need a recording without a fixed length that runs until the
+   recorder stops it; this step adds it. A recording ends when its worker ends, so this step
+   also starts it again when the worker is back, with a test that ends a worker in the middle
+   of a continuous recording and of an open event.
 5. **[server] `record_clip`.** The command with its behaviour per mode, and the hook to the
    Matter side.
 6. **[server] Intake of uploaded segments.** `intake_init` and `intake_segment` for the Matter plan, with a test
@@ -399,8 +430,8 @@ Proposed in this plan (to confirm in review):
 ## Order
 
 Step 1 needs the ring (ingest plan, steps 4 and 7) and the file-system location (storage plan,
-step 1). Step 2 runs next to step 1. Step 3 needs steps 1 and 2. Step 4 needs step 1 and the
-camera task of the server foundation plan. Steps 5 and 6 need step 4. Step 7 needs steps 2 and
+step 1), and open question 6 of the server foundation plan. Step 2 runs next to step 1. Step 3
+needs steps 1 and 2. Step 4 needs step 1 and the camera workers of the server foundation plan. Steps 5 and 6 need step 4. Step 7 needs steps 2 and
 4; step 8 needs step 7 and the free-space check of the storage plan. Step 9 needs step 4 and is
 then small. Steps 10 and 11 need step 2. Step 12 needs step 4 and the answer to open question
 6. Step 13 can grow along with steps 2, 4 and 10.
@@ -425,7 +456,7 @@ then small. Steps 10 and 11 need step 2. Step 12 needs step 4 and the answer to 
 6. **Where is the frame for a still decoded?** Options: (a) a short-lived FFmpeg process that
    gets one fragment and returns a JPEG; (b) the decoder of the detection engine that comes
    from Cairn, which decodes through FFmpeg as well; (c) a decoder library inside the server
-   (H.264 only for some libraries). (a) keeps codec code out of the server process and works
+   (H.264 only for some libraries). (a) keeps codec code out of the server's processes and works
    now; (b) fits once detection modules exist. The licence of the FFmpeg build has to be
    checked for every option.
 7. **How does a player reach the media endpoint?** Directly on the server's port with a signed

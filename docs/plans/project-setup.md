@@ -33,6 +33,17 @@ This epic must stay small. It sets up the minimum that lets the other epics star
 - **GitHub features** this plan uses: issue forms, pull request templates, issue types, labels, projects, the GitHub Container Registry and generated release notes.
 - **Model licences** (checked for the research behind this plan): YOLOX is Apache 2.0. The Ultralytics YOLO family and several other YOLO versions are AGPL 3.0 or GPL 3.0, and the pretrained YOLO-NAS weights are for non-commercial use only. None of those can be shipped in this project.
 
+**In rocko.** The server is built on [rocko](https://github.com/edenhaus/rocko), a media daemon for Home Assistant, written in Rust (see the [server foundation plan](server-foundation.md)). Its code brings this project setup for its own crates:
+
+- a Cargo workspace with shared lints in `[workspace.lints]` and `clippy.toml`, and every dependency declared once in `[workspace.dependencies]` with a comment that says why it exists;
+- a file that lists the allowed dependencies between crates (`.cargo/layering.toml`), and a check on it;
+- `cargo-deny` with a licence list, security advisories and allowed sources (`.cargo/deny.toml`);
+- tests that gate on 100 % line coverage on each architecture, and mutation tests (`cargo-mutants`): on a pull request for the lines it changes, nightly for the whole workspace;
+- 38 fuzz targets (`fuzz/`), built on a pinned nightly compiler, with their corpus in a repository of its own;
+- interop tests against MediaMTX fed by FFmpeg, browser tests in Chrome, Firefox and Safari, and load and soak generators, the last three nightly;
+- a release with CycloneDX SBOMs and an attested image;
+- static musl binaries for x86-64 and aarch64, in an image built from `scratch`.
+
 ## Concept
 
 ### The server repository
@@ -44,11 +55,13 @@ camera-assistant/
   Cargo.toml              workspace: members by glob, shared lints, shared dependency versions
   rust-toolchain.toml     pinned stable toolchain, with rustfmt and clippy
   deny.toml               cargo-deny: allowed licences, advisories, allowed sources
+  .cargo/layering.toml    the allowed dependencies between crates, checked in CI
   AGENTS.md               instructions for coding agents (CLAUDE.md points here)
   LICENSE                 Apache 2.0
   crates/
     ca-server/            the binary: configuration, startup, supervision of the parts
     ca-<part>/            one library crate per part of the architecture, added by later plans
+  fuzz/                   the fuzz targets of the parsers, from rocko
   modules/
     ca-detect-<target>/   one binary per open detection module, added by the detection epic
   conformance/
@@ -62,10 +75,11 @@ camera-assistant/
     workflows/            ci.yml, release.yml, licences.yml
 ```
 
-- **Members by glob.** `members = ["crates/*", "modules/*", "conformance/runner"]`. An epic that adds a crate does not touch the workspace file, so parallel work does not collide there. Cargo refuses a listed member that does not exist yet, so `conformance/runner` joins the list in the step that creates it.
-- **Crate names follow the architecture,** with the prefix `ca-`: `ca-ingest`, `ca-ring`, `ca-recorder`, `ca-storage`, `ca-media`, `ca-events`, `ca-api`, `ca-matter`. A prefix avoids clashes with crates on crates.io; `ring`, for example, is a widely used cryptography crate. This epic creates only `ca-server`; later plans add the other crates.
+- **Members by glob.** `members = ["crates/*", "modules/*", "conformance/runner"]`. An epic that adds a crate does not touch the workspace file, so parallel work does not collide there. Cargo refuses a listed member that does not exist yet, so `conformance/runner` joins the list in the step that creates it, and `fuzz` joins it with rocko's crates.
+- **Crate names carry the prefix `ca-`.** The crates from rocko keep their split: `ca-core`, `ca-codec`, `ca-rtsp`, `ca-http`, `ca-mux`, `ca-webrtc`, `ca-hls`, `ca-supervisor`, `ca-worker`, `ca-ipc`, `ca-sandbox`, `ca-api`, `ca-api-types`, `ca-tls`, `ca-testing`. The crates of the parts that Camera Assistant adds follow the architecture: `ca-registry`, `ca-recorder`, `ca-storage`, `ca-events`, `ca-matter`. A prefix avoids clashes with crates on crates.io; `ring`, for example, is a widely used cryptography crate. This epic creates only `ca-server`; later plans add the other crates.
 - **Shared settings live in the workspace.** Lints and dependency versions sit in `[workspace.lints]` and `[workspace.dependencies]`. A crate opts in with `lints.workspace = true` and `dep = { workspace = true }`, so two crates never pull two versions of one library by accident.
-- **`unsafe` code is forbidden** (`unsafe_code = "forbid"`) in every crate except those that wrap a C library. Such a crate is named `*-sys` or is a hardware module, sets its own lints, and says in its README why it needs `unsafe`.
+- **`unsafe` code is forbidden** (`unsafe_code = "forbid"`) in every crate except those that wrap a C library. Such a crate is named `*-sys` or is a detection module, sets its own lints, and says in its README why it needs `unsafe`.
+- **Two levels of gates.** The media crates from rocko keep rocko's strict gates: 100 % line coverage, mutation tests, no `unsafe`, no `unwrap`, `expect`, `panic`, unchecked indexing or unchecked arithmetic outside tests, and documentation on every item, private ones included. The crates that Camera Assistant adds and the detection modules keep the lighter gate of this plan: format, lint with warnings as errors, and tests. Detection modules link vendor libraries and need `unsafe`. Cargo has one `[workspace.lints]` table, so one of the two lint sets is written per crate; step 2 settles which.
 
 The first `ca-server` does one thing: `ca-server --version` prints the version and the API schema version, and exits. That is enough to build and test the release pipeline end to end. Step 1 of the [server foundation plan](server-foundation.md) builds on this workspace: it adds the crates of the parts and the process skeleton.
 
@@ -84,6 +98,8 @@ The first `ca-server` does one thing: `ca-server --version` prints the version a
 
 The aarch64 build runs on GitHub's native arm64 runners, which are free for public repositories. CI then builds what ships, and there is no cross-compilation toolchain to maintain.
 
+The checks that come with rocko's code run on its crates as well: the check of the allowed crate dependencies, the 100 % line-coverage gate, mutation tests, fuzzing and the interop tests. On a pull request, rocko's CI runs mutation tests only on the changed lines and fuzzes only the targets built from a changed file; the full runs, the browser tests and the load and soak tests are nightly.
+
 CI must stay fast, because agents and people iterate on it. Tests that need real cameras or real accelerators do not run in this workflow. They run in the repository of that hardware, or on runners that hardware owners provide.
 
 The frontend repository has the same shape. Its CI calls four scripts from `package.json`, so the workflow does not depend on the framework that the web interface plan picks:
@@ -99,7 +115,7 @@ The frontend repository has the same shape. Its CI calls four scripts from `pack
 
 - **Versions.** The server follows semantic versioning, starting at `0.1.0`. It stays below `1.0` until the MVP. The API schema has its own integer version, which the server reports and the Home Assistant integration checks, as the Matter Server and Z-Wave JS do. A release can change the schema version or not; the two numbers are independent.
 - **One image, two ways in.** A tag `vX.Y.Z` on `main` starts `release.yml`. It builds the server for both architectures, puts the binaries and the frontend files in one multi-architecture image, pushes it to `ghcr.io/camera-assistant/camera-assistant:X.Y.Z`, and creates a GitHub release with generated release notes. Each push to `main` also publishes the tag `main` for testers. The Home Assistant app runs the same image.
-- **Base image.** A slim Debian image with glibc. Vendor runtimes and the libraries that detection modules use are built against glibc, so a musl image would block them later.
+- **Base image.** A slim Debian image with glibc. Vendor runtimes and the libraries that detection modules use are built against glibc, so a musl image would block them later. rocko's code builds static musl binaries; see the open question on the C library of the server's binaries.
 - **Frontend files.** A frontend release produces a versioned archive of the built files. The server image pins one frontend version and copies the files in. The server serves them; it does not build them.
 - **The Home Assistant app.** An app definition (a `config.yaml` and its documentation) points to the image for `aarch64` and `amd64`. It maps the storage that the Supervisor grants to apps, so locations set up in Home Assistant reach the server. A smoke test installs it on a test Home Assistant OS system and checks that it starts. Where the app definition lives is an open question below.
 
@@ -107,7 +123,7 @@ The frontend repository has the same shape. Its CI calls four scripts from `pack
 
 The rules are written down in `CONTRIBUTING.md` and enforced in CI where a tool can do it.
 
-- **Rust dependencies.** `deny.toml` allows Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0 and the combinations of these. Anything else fails CI. A new licence is added to the list in its own pull request, with the reason in the description. Dependencies come from crates.io only; a git dependency needs an explicit entry in `deny.toml`. Security advisories from the RustSec database fail CI.
+- **Rust dependencies.** `deny.toml` allows Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0 and the combinations of these, and MPL-2.0 for dependencies that are used unmodified. Anything else fails CI. A new licence is added to the list in its own pull request, with the reason in the description. Dependencies come from crates.io only; a git dependency needs an explicit entry in `deny.toml`. The one exception is Retina, the RTSP client: it comes from a fork kept in the `camera-assistant` organization, pinned to a commit, until an upstream release carries its changes. Security advisories from the RustSec database fail CI.
 - **Frontend dependencies.** The same list, checked by a licence tool in the frontend CI. Which tool is for the step to choose.
 - **FFmpeg.** Where a module uses FFmpeg, it uses a build without `--enable-gpl` (LGPL). A GPL build is never shipped.
 - **Models.** Every model file that the project ships or downloads has an entry in `models/models.toml`: name, source address, licence, sha256 and a note on the training data. The check fails when a model in a release or in a download list has no entry, or when its licence is not Apache-2.0 or MIT. AGPL, GPL and non-commercial weights are not allowed.
@@ -187,7 +203,7 @@ Reference clips must be free to share: recorded by the project or under a licenc
 ## Decisions
 
 1. **One Cargo workspace for the server and the open modules, with members by glob.** One toolchain and one CI, and parallel epics do not edit a shared list.
-2. **Crates are named after the parts of the architecture, with the prefix `ca-`.** A contributor finds the code from the architecture, and the prefix avoids clashes with crates on crates.io.
+2. **Crates carry the prefix `ca-`. The crates from rocko keep their split; the crates that Camera Assistant adds are named after the parts of the architecture.** A contributor finds the code from the architecture or from rocko's layout, and the prefix avoids clashes with crates on crates.io.
 3. **A pinned stable toolchain.** People, agents and CI build with the same compiler.
 4. **`unsafe` only in crates that wrap a C library.** The compiler then guards everything else, which matters most when agents write much of the code.
 5. **CI is the gate, and it is fast.** Format, lint with warnings as errors, tests, builds for both architectures, and licence checks on every pull request. Hardware tests run elsewhere.
@@ -201,18 +217,24 @@ Reference clips must be free to share: recorded by the project or under a licenc
 13. **Shared community files live once, in the organization's `.github` repository.** The contribution rules, the security policy, the issue forms and the pull request template then cannot drift apart between repositories.
 14. **aarch64 is built on native arm64 runners.** CI builds what ships, without a cross-compilation toolchain.
 
+Proposed in this plan (to confirm in review):
+
+15. **MPL-2.0 is allowed for dependencies that are used unmodified.** MPL-2.0 applies per file: changes to those files stay under MPL-2.0, and the files can be used in a larger work under another licence. The AAC decoder `symphonia` needs it.
+16. **Retina is the one git dependency,** from a fork kept in the `camera-assistant` organization and pinned to a commit, until an upstream release carries its changes. rocko's RTSP source needs changes to Retina that no crates.io release has yet, and a fork in the organization keeps the source in the project's hands.
+17. **rocko's strict gates apply to the media crates from rocko; the rest of the workspace keeps the gate of decision 5.** The strict gates are 100 % line coverage, mutation tests, no `unsafe`, no panics and documentation on every item. The media crates read untrusted bytes from cameras and pass these gates in rocko's CI. Detection modules link vendor libraries and need `unsafe`, and the lighter gate keeps the other crates quick to change while their design settles.
+
 ## Steps
 
 1. **[other] The backlog repository and the board.** Labels, issue types and board fields as listed under "Issue and pull request templates". Issue templates for Epic, Feature and Task. A README that explains how the backlog works: plans in `docs/plans/`, the architecture in `docs/architecture.md`, one epic per plan, sub-issues per step. The backlog `AGENTS.md`.
-2. **[server] The Rust workspace.** `Cargo.toml` with members by glob, shared lints and the shared dependency table; `rust-toolchain.toml`; `ca-server` with `--version`; the empty `modules/`, `conformance/` and `models/` folders, each with a README of a few lines; `LICENSE`.
-3. **[CI / tooling] Server CI.** `ci.yml` with format, lint, test and build for x86-64 and aarch64, with build caching, on pull requests and on `main`. Branch protection on `main` requires it.
-4. **[CI / tooling] Dependency licence and advisory checks.** `deny.toml` with the allowed licences, advisories and sources; a `licences` job in the server CI; the same allowed list checked in the frontend CI.
+2. **[server] The Rust workspace.** `Cargo.toml` with members by glob, shared lints and the shared dependency table; `rust-toolchain.toml`; `ca-server` with `--version`; the empty `modules/`, `conformance/` and `models/` folders, each with a README of a few lines; `LICENSE`. From rocko: the shared lints, `clippy.toml`, a reason for every dependency, and `.cargo/layering.toml` with its check. This step writes down the two lint sets of "Two levels of gates". Step 1 of the server foundation plan brings rocko's crates into this workspace.
+3. **[CI / tooling] Server CI.** `ci.yml` with format, lint, test and build for x86-64 and aarch64, with build caching, on pull requests and on `main`. Branch protection on `main` requires it. From rocko: its CI jobs for its crates (the crate dependency check, the coverage gate, mutation tests, fuzzing, interop, browser, load and soak tests). This step brings them into `ci.yml` for rocko's crates, with the nightly jobs kept nightly.
+4. **[CI / tooling] Dependency licence and advisory checks.** `deny.toml` with the allowed licences, advisories and sources; a `licences` job in the server CI; the same allowed list checked in the frontend CI. From rocko: its `cargo-deny` file. This step fits it to the licence rules above: MPL-2.0 for dependencies used unmodified, and the Retina fork in the `camera-assistant` organization as the one allowed git source.
 5. **[CI / tooling] The model manifest and its check.** The format of `models/models.toml`, a check that fails on a model without an entry or with a licence outside the allowed list, and its tests. The manifest starts empty; the detection epic adds the first models.
 6. **[frontend] Frontend repository baseline.** A TypeScript project with the four scripts `lint`, `typecheck`, `test` and `build`, CI that runs them, and a release workflow that publishes a versioned archive of `dist/`. The framework and component choices are left to the web interface plan.
 7. **[documentation] Contribution rules.** `CONTRIBUTING.md`, `SECURITY.md` and a code of conduct in the organization's `.github` repository, following the rules above.
 8. **[documentation] Instructions for coding agents.** `AGENTS.md` and the pointing `CLAUDE.md` in the server and frontend repositories, following the outline above, with the exact commands from steps 2, 3 and 6.
 9. **[CI / tooling] Issue and pull request templates.** The bug report form, the links for ideas and for security reports, and the pull request template in the organization's `.github` repository.
-10. **[CI / tooling] Container image release.** The Dockerfile, the multi-architecture build, the push to the registry on a version tag and as `main` on every push to `main`, a smoke test that runs `ca-server --version` in the image for both architectures, and a GitHub release with generated notes.
+10. **[CI / tooling] Container image release.** The Dockerfile, the multi-architecture build, the push to the registry on a version tag and as `main` on every push to `main`, a smoke test that runs `ca-server --version` in the image for both architectures, and a GitHub release with generated notes. From rocko: a release workflow with SBOMs and an attested image. This step fits it to this plan's image, once the open question on the C library is settled.
 11. **[hass-app] The Home Assistant app.** The app definition for aarch64 and amd64 that runs the image, maps the storage the Supervisor grants to apps, and is installed and started once on a test Home Assistant OS system, as a documented check.
 12. **[CI / tooling] The conformance kit skeleton.** The case format, the `ca-conformance` runner with the fake-module trait, the pass and fail fakes, its tests, and a `conformance` job in CI.
 13. **[CI / tooling] The pattern for hardware repositories.** A reusable workflow in the main repository that builds a module, runs the conformance kit at a pinned version and runs the nightly build against `main`; a short document on how a hardware repository uses it and what it may and may not contain.
@@ -237,11 +259,13 @@ Reference clips must be free to share: recorded by the project or under a licenc
 - **The training data of pretrained weights.** YOLOX weights are Apache 2.0, but they are trained on COCO, whose images come under several Creative Commons licences. Whether that limits the weights is not settled. Options: accept it as most projects do, or train on data the project owns later.
 - **Sign-off on contributions.** No sign-off, a Developer Certificate of Origin line on each commit, or a contributor licence agreement.
 - **Which code of conduct.** An existing text such as the Contributor Covenant, or another.
+- **The C library of the server's binaries.** rocko's code builds static musl binaries, linked through zig, and this plan's image is a slim Debian with glibc. Options: (a) the server's binaries built static on musl, as rocko builds them, and copied into this plan's image; (b) the server's binaries built against glibc. What decides it: vendor runtimes and the libraries that need glibc are only loaded by detection modules, which are separate processes and can be built on their own; and what it costs to run rocko's tests, coverage gate and sandbox on a second target.
+- **Two more licences from rocko's dependencies.** rocko's `cargo-deny` file also allows CDLA-Permissive-2.0, for the root certificates that `webpki-roots` embeds, and NCSA, for `libfuzzer-sys`, which only the fuzz targets link. A worker cannot read a certificate bundle from disk, so the roots are embedded. Options: (a) add CDLA-Permissive-2.0 to the list, and NCSA as an exception for the fuzz crate only; (b) hand the workers the system's root certificates from outside the sandbox, and add only the NCSA exception. What decides it: whether data under CDLA-Permissive-2.0 fits decision 8, and the work of option (b).
 
 ## Later, and what this must not block
 
 - **An npm package of the web components**, so Home Assistant's dashboard cards can reuse the player and the timeline. The frontend release of step 6 should not assume the archive is the only output.
 - **A beta channel** for the Home Assistant app, next to the stable one.
 - **Hardware-in-the-loop CI**, on runners that the owners of a kind of hardware provide. The reusable workflow of step 13 takes a runner label as input.
-- **Fuzzing** of the parsers for RTSP, RTP and CMAF, which read data from untrusted cameras. The workspace layout leaves room for a `fuzz/` folder per crate.
+- **More fuzzing.** Fuzz targets for the parsers that read data from untrusted cameras (RTSP, RTP, H.264, H.265, AAC, HLS, MPEG-TS and fMP4) come with rocko's code. Fuzz targets for the parsers that Camera Assistant adds come later, such as the Push AV uploads of Matter cameras and the recorder's reading of stored files. They join the `fuzz/` crate.
 - **More hardware repositories** follow the pattern of step 13 without a change in the main repository.
