@@ -88,7 +88,10 @@ The segment writer has two halves, one per recorded stream:
 
 A slow disk never stalls the camera: the recording's queue in the worker is bounded, and when
 the recorder reads too slowly, the recording drops to the next keyframe and reports the gap
-(ingest plan, "The ring"). Long-lived **recorder services** run once in the server: the index,
+(ingest plan, "The ring"). A recording lives in its worker and ends with it. When a worker
+crashes or is started again, the recorder writer closes the open segment files at that point
+and starts the recording again as soon as the worker is back; the break is a gap with a new
+init id. Long-lived **recorder services** run once in the server: the index,
 retention, emergency cleanup, the maker of event stills and the playback endpoints. Where the
 recorder writer and these services run is open question 6 of the server foundation plan.
 
@@ -401,7 +404,9 @@ Proposed in this plan (to confirm in review):
    `update_event`, `close_event`; the event files; `recording_state`. rocko's recordings run
    for a fixed length (at most one hour by default). Continuous mode, and an event that is
    extended while it is open, need a recording without a fixed length that runs until the
-   recorder stops it; this step adds it.
+   recorder stops it; this step adds it. A recording ends when its worker ends, so this step
+   also starts it again when the worker is back, with a test that ends a worker in the middle
+   of a continuous recording and of an open event.
 5. **[server] `record_clip`.** The command with its behaviour per mode, and the hook to the
    Matter side.
 6. **[server] Intake of uploaded segments.** `intake_init` and `intake_segment` for the Matter plan, with a test
