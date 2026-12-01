@@ -4,7 +4,7 @@ Read this first if you are new to Camera Assistant, as a person or as a coding a
 
 ## What it is, and what it is not
 
-Camera Assistant is a local recorder for the cameras in a home. It is one server process that handles everything that touches video: ingest, live view, recording, object detection and playback.
+Camera Assistant is a local recorder for the cameras in a home. It is one server that handles everything that touches video: ingest, live view, recording, object detection and playback.
 
 - It is built for Home Assistant first and also works on its own, like the Matter Server and Z-Wave JS: a dedicated server with its own API and interface, driven from Home Assistant.
 - It is plug and play, and light enough for a Home Assistant Green or a Raspberry Pi. It does more on stronger hardware.
@@ -33,13 +33,14 @@ It is not a replacement for Frigate, which serves people who want every option. 
 
 ## The parts of the server
 
-The server is written in Rust. Detection modules run as separate processes next to it. Plan: [docs/plans/server-foundation.md](plans/server-foundation.md).
+The server is written in Rust. It is a small group of processes: a process supervisor, one worker per camera connection, and the detection modules. Its media layer (the process model, ingest, the ring and live view) is built on [rocko](https://github.com/edenhaus/rocko), a media daemon for Home Assistant. Plan: [docs/plans/server-foundation.md](plans/server-foundation.md).
 
 | Part | What it does |
 |---|---|
+| Process supervisor | Starts one worker per camera connection, watches it and restarts it. |
 | Ingest | An RTSP client for main stream and substream, an HTTPS endpoint for Matter Push AV uploads, and a WebRTC peer for cameras that offer nothing else. |
-| Ring | Per camera, the last seconds of video in memory as fMP4 fragments. Supplies pre-roll and feeds live viewers. |
-| Recorder | Writes continuous segments and event clips, with an index in SQLite. The files describe themselves, so the index can be rebuilt from disk. |
+| Ring | Per camera stream, the last seconds of video and audio in memory as compressed frames. Supplies pre-roll and the picture a new viewer starts with. |
+| Recorder | Turns frames into fMP4 fragments and writes continuous segments and event clips, with an index in SQLite. The files describe themselves, so the index can be rebuilt from disk. |
 | Storage manager | Locations, rules, retention and background copies. |
 | Live and playback | WebRTC for live view, HLS over the stored segments for recordings, MP4 for download. |
 | Event logic | Combines triggers from the camera, Home Assistant, the motion check and detection into events with a start, an end and labels. |
@@ -65,7 +66,9 @@ flowchart LR
   HA["Home Assistant"] -- "API" --- EV
 ```
 
-The ring holds compressed video only. The recorder and live view pass it on unchanged. Only a detection module decodes video, and only the small substream. A crash in a detection module costs detections, never recordings. Each camera runs in its own supervised task, with a watchdog for streams that stall silently. The API and the web interface require authentication.
+The ring holds compressed video only. The recorder and live view pass it on unchanged. Only a detection module decodes video, and only the small substream. A crash in a detection module costs detections, never recordings.
+
+Each camera connection runs in its own worker process, with a watchdog for streams that stall silently and for workers that hang. A worker runs in a sandbox: the code that reads bytes from a camera cannot open or write files. A crash in a worker costs that camera for a moment, never the others. The recorder, storage, events, the API and the web interface run outside the workers. The API and the web interface require authentication.
 
 ## Cameras
 
@@ -88,7 +91,7 @@ A client asks for a camera at a moment, now or in the past, and gets back the wa
 
 | Use | First choice | Otherwise |
 |---|---|---|
-| Live view, RTSP | WebRTC from the ring: lowest delay, and works away from home without Home Assistant Core carrying video. | fMP4 over a WebSocket, for codecs and audio WebRTC cannot carry. |
+| Live view, RTSP | WebRTC from the camera's one connection: lowest delay, and works away from home without Home Assistant Core carrying video. | fMP4 over a WebSocket, for codecs and audio WebRTC cannot carry. |
 | Live view, Matter | Until after the MVP: the camera's own WebRTC session straight to the viewer, as today. Then: one session to the server, passed on to every viewer. | Near-live from a continuous Push AV upload. |
 | Recordings | HLS over the stored segments. They are CMAF already, so nothing is converted. | WebRTC when the client cannot reach the server. MP4 for download and notifications. |
 
@@ -184,9 +187,9 @@ The Home Assistant side is Python. The licence is Apache 2.0. Setup of the repos
 
 ## Code structure and extension points
 
-The server is one Rust workspace with a crate per part. Two rules keep the parts apart ([docs/plans/server-foundation.md](plans/server-foundation.md)):
+The server is one Rust workspace. The allowed dependencies between its crates are written down in one file and checked in CI. Two of the rules ([docs/plans/server-foundation.md](plans/server-foundation.md)):
 
-- Only the server binary depends on the API crate. The parts never do.
+- The media crates never depend on the API crate.
 - The server reaches detection only through the detection contract crate. FFmpeg and inference runtimes are never linked into the server; they live in the detection modules.
 
 | To add | You write | Where it lives |
@@ -195,7 +198,7 @@ The server is one Rust workspace with a crate per part. Two rules keep the parts
 | A second chip in a family | A hardware profile: a ladder of models with a measured budget each ([detection plan](plans/detection.md)) | The family's repository |
 | A model | A rung in a profile's ladder, plus an output decoder when its output layout is new ([detection plan](plans/detection.md)) | The profile; the engine crates for a new decoder |
 | A storage location or cloud connector | The `Location` trait ([storage plan](plans/storage-locations.md)) | The main repository for folder locations; how connectors are added is open question 3 of the storage plan |
-| A camera protocol | An ingest that puts fragments into the ring ([ingest plan](plans/rtsp-ingest-and-ring.md)) | The main repository |
+| A camera protocol | A source that puts frames into the ring ([ingest plan](plans/rtsp-ingest-and-ring.md)) | The main repository |
 | A recording system in Home Assistant | The recording provider platform, in Python ([plan](plans/recording-provider-platform.md)) | Home Assistant; not part of the server |
 
 ## Phases
@@ -211,6 +214,7 @@ The server is one Rust workspace with a crate per part. Two rules keep the parts
 | Term | Meaning |
 |---|---|
 | App | A program that Home Assistant OS runs next to Home Assistant, in its own container. |
+| Camera worker | The process that holds one connection to a camera, with its ring and its live viewers. |
 | CMAF, fMP4 | MP4 cut into small fragments. Camera Assistant stores and serves video in it. |
 | HLS | Video played over plain HTTP from a list of segments. |
 | NPU | A chip, or part of one, that runs detection models fast and with little power. |
