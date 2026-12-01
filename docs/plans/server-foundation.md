@@ -129,12 +129,16 @@ Assistant Supervisor.
   delivers nothing for longer than its limit, and the worker connects again. Ingest uses this for
   streams that stall without an error (see the ingest plan for the limits). Between the processes,
   each worker sends its counters every second, and the process supervisor ends a worker that sends
-  nothing for 10 s. This also catches a worker whose runtime is blocked. The process supervisor
-  and the core services have no process above them that watches them. Each runs a watchdog on a
-  thread of its own, outside the async runtime. It reads progress counters and ends the process
-  when its runtime is blocked, so a hang becomes an exit. When the server exits, the container's
-  restart policy starts it again. A restart policy reacts to an exit; it does not look at
-  `/health`. On Home Assistant OS the app watchdog polls `/health` as well.
+  nothing for 10 s. This also catches a worker whose runtime is blocked. The server has one main
+  process, the first process of its container. Every other process is started and watched by a
+  process of the server, with the rules above. The main process has no process above it, so it
+  runs a watchdog on a thread of its own, outside the async runtime. It reads progress counters
+  and ends the process when its runtime is blocked, so a hang becomes an exit. When the main
+  process exits, the container exits, and its restart policy starts the server again. A restart
+  policy reacts to the exit of the container's first process; it does not look at `/health`. On
+  Home Assistant OS the app watchdog polls `/health` as well. Where the core services have a
+  process of their own (open question 6), one of the two is the main process, and it starts and
+  watches the other.
 - **Demand.** A worker is started only when a consumer needs its stream. In the Preview the
   recorder is the only consumer, so a camera with recording off holds no connection to the camera
   at all. This keeps scarce camera connections free.
@@ -154,7 +158,8 @@ Assistant Supervisor.
 | A camera worker crashes or hangs | That camera connection for a moment, with what its ring held | The process supervisor starts it again after a back-off; it ends a worker that sends nothing for 10 s. Other cameras are untouched. |
 | A detection module crashes | Detections | The server restarts it with a back-off. Recording and the camera's own events carry on (detection plan). |
 | A detection module hangs | Detections | Its health reports a hung call or stops arriving, and the server kills and restarts it (detection plan). |
-| The process supervisor or the core services hang | Footage until the restart | The watchdog thread of that process ends it, so the hang becomes an exit; the container's restart policy or the app watchdog starts the server again. |
+| The server's main process hangs | Footage until the restart | Its watchdog thread ends it, so the hang becomes an exit of the container; the container's restart policy or the app watchdog starts the server again. |
+| The other top-level process crashes or hangs, where the core services have a process of their own (open question 6) | The work of that process, until it is back | The main process ends it when it sends nothing, and starts it again with a back-off, as it does a worker. |
 | A disk fills up | The oldest unprotected footage. New footage on that location, when nothing more can be deleted. | Emergency cleanup deletes the oldest unprotected footage. When only protected or open files are left, the recorder stops writing to that location and the rule for an unavailable primary applies. From the MVP, Home Assistant shows a repair (recorder plan, storage plan). |
 | A copy location goes offline | Nothing, unless retention on the primary deletes a file before it is copied. That copy is then missed. | Its copy queue waits until it is back. Health reports a missed copy (storage plan). |
 | Home Assistant restarts | Running recordings: nothing. Triggers that Home Assistant would have sent in that time, and the event clips they would have started. | The server does not depend on Home Assistant and keeps recording. The integration reconnects when Home Assistant is back. |
@@ -395,10 +400,12 @@ Proposed in this plan (to confirm in review):
    graceful stop on SIGTERM and SIGINT.
 2. **[server] Process supervisor and watchdogs.** From rocko: a worker per camera connection, the
    sandbox, restart with backoff, the end of a silent worker, and the stop order. This step adds
-   the same rules for helper processes, and the watchdog thread outside the async runtime in the
-   process supervisor and in the core services. It measures memory and CPU per worker on a Home
-   Assistant Green and a Raspberry Pi, with and without pre-roll. Tests with workers that fail,
-   crash and hang, and with a blocked runtime in the process supervisor.
+   the same rules for helper processes, the watchdog thread outside the async runtime in the
+   server's main process, and, where open question 6 gives the core services a process of their
+   own, the start and the watch of the other top-level process. It measures memory and CPU per
+   worker on a Home Assistant Green and a Raspberry Pi, with and without pre-roll. Tests with
+   workers that fail, crash and hang, with a blocked runtime in the main process, and with a
+   crash and a hang of each top-level process.
 3. **[server] Data folder, config store and secrets.** `config.json` with schema version and
    migrations, `secrets.json` with mode 0600, atomic writes, refusal of a newer config.
 4. **[server] Camera registry.** The camera record, validation, credentials split from the
@@ -455,7 +462,9 @@ before the recorder's file writer.
    (b) in a process of their own, as the client of rocko's control API. The media processes stay
    as they are, a crash in the core services leaves the camera connections and their rings
    standing, and the recorder can catch up from the ring after a restart. The price is one more
-   process and an API between the two. Proposal: (b). What decides it: the memory of one more
+   process and an API between the two. One of the two is then the server's main process, and it
+   starts and watches the other. Proposal: (b), with the process supervisor as the main process,
+   because starting and watching processes is its job. What decides it: the memory of one more
    process on a Home Assistant Green, and whether the recorder can read its pipes across that
    boundary without a copy through the process supervisor. The answer also settles whether the
    API of this plan reuses the message shape of rocko's control API (`id` and `type`, as in Home

@@ -174,7 +174,7 @@ ladder when it cannot:
 1. **The native stream,** when the viewer reports that it can decode it.
 2. **Another native stream.** The substream, which many cameras send as H.264. It also serves
    small tiles and slow mobile connections.
-3. **The same video with converted audio or another container.** AAC to Opus for WebRTC; WebRTC to fMP4 over a WebSocket when the codec is the problem. This costs
+3. **The same video with converted audio or another container.** AAC to Opus for WebRTC; G.711 converted for fMP4; WebRTC to fMP4 over a WebSocket when the codec is the problem. This costs
    little and is always available.
 4. **Transcoded video,** for one viewer and only while they watch. This needs a hardware encoder
    and is not part of the MVP.
@@ -266,8 +266,10 @@ every stream.
    measures the cost per viewer on a Home Assistant Green and a Raspberry Pi.
 9. **[server] fMP4 over a WebSocket.** Init segment and fragments made from the ring as binary
    messages, starting at a keyframe, for the player's fallback. rocko's code serves live fMP4 as a
-   chunked HTTP body, with AAC or Opus audio only (open question 11); this step fits it to the
-   WebSocket and to the audio ladder.
+   chunked HTTP body (open question 11) and leaves G.711 and G.722 audio out of it. This step fits
+   it to the WebSocket, and it puts the converted audio track in for these cameras, with the same
+   conversion as for a recording (ingest plan, decision 3), whatever open question 15 decides for
+   WebRTC. A test plays the fallback of a G.711 camera with sound.
 10. **[frontend] The live player.** Live view in the player component of the web interface plan
     (`packages/components`): it asks for WebRTC first and falls back to fMP4 over a WebSocket, sends the browser's decode capabilities, shows the stream it plays, and
     reconnects after a drop.
