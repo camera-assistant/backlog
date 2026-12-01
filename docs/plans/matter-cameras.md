@@ -62,6 +62,12 @@ The server manages a camera's limited encoders for its clients. When a camera is
 
 **In other projects.** The UGREEN ID500 Pro sends its recordings to a local hub; whether that is Push AV is not confirmed ([Matter Alpha](https://www.matteralpha.com/news/ugreen-matter-camera-id500-pro-opens-for-preorder-with-homeagent-hub)). A SmartThings community thread describes Push AV uploads with the same session layout to its cloud, and bugs in motion-triggered clips ([SmartThings community](https://community.smartthings.com/t/matter-cameras-device-initiated-recording-never-produces-a-clip-the-upload-url-only-accepts-one-session/310641)).
 
+**In rocko.** The server is built on [rocko](https://github.com/edenhaus/rocko), a media daemon for Home Assistant, written in Rust (see the [server foundation plan](server-foundation.md)). It has no Push AV support. Its code has WebRTC cameras as a source, which the WebRTC fallback (component 8) needs:
+
+- rocko makes the offer, and the client of its control API relays the signalling to the camera and back.
+- H.264, H.265, Opus, PCMU and PCMA. The offer carries host candidates only.
+- It is tested against a simulated camera, and a recording from such a source passes an end-to-end test.
+
 **In Cairn.** [Cairn](https://github.com/bbangert/cairn-nvr) has no Matter support. Its event clips and SQLite index are a reference for the recorder, not for this epic.
 
 ## Concept
@@ -92,6 +98,7 @@ Control runs from Camera Assistant through the Matter Server to the camera. Vide
 **2. Upload endpoint (`ingest::push_av`).**
 
 - An HTTPS server on its own port, separate from the API port, so its TLS settings (client certificates required) never mix with the API's.
+- It hands segments to the recorder, which writes files, so it runs outside the camera workers. Where exactly follows open question 6 of the [server foundation plan](server-foundation.md).
 - HTTP/2 and HTTP/1.1. The SDK camera uses HTTP/2; whether real cameras also use HTTP/1.1 is for the spike.
 - Mutual TLS: a client certificate signed by the app's root is required. The fingerprint maps to a camera. An unknown certificate is refused at the TLS layer.
 - The URL given to a camera is `https://<host>:<port>/push/<camera id>/`. The path must end with `/`. The camera id in the path must match the camera of the certificate; a mismatch is refused with 403.
@@ -149,7 +156,8 @@ Pre-roll is the camera's one per-camera setting (`recording.pre_roll`, server fo
 **8. WebRTC fallback, for cameras without Push AV (MVP).**
 
 - Camera Assistant holds a WebRTC session to the camera through `camera_start_stream` with the usage for recording and `allow_eviction: false`.
-- It uses a receive-only WebRTC peer, built in this epic on the WebRTC library chosen in the live view plan, and turns the RTP stream into fMP4 fragments for the ring and the recorder.
+- It uses a receive-only WebRTC peer, rocko's WebRTC source, on the WebRTC library chosen in the live view plan. The session runs in a camera worker, as an RTSP connection does. The worker puts the camera's frames into the ring, and its muxer turns them into fMP4 fragments for the recorder.
+- rocko makes the offer. How the offer, the answer and the candidates pass through the Matter Server is open question 11.
 - A non-browser peer can offer a higher H.264 level than a browser and so get 1080p or more.
 - It costs an encoder slot all the time, so it is only used for a camera without Push AV, and only in the continuous or events mode the user picks.
 
@@ -219,7 +227,7 @@ PushSession {
 9. **[server] Recording modes and triggers.** The mapping table of component 6. A clip on request through `ManuallyTriggerTransport`. Defaults from the spike.
 10. **[server] Follow the camera's events.** Zone, Push AV and doorbell events into the event logic and the index.
 11. **[server] End-to-end test with the SDK's Linux camera.** Build the SDK camera app in a container, set it up through a Matter Server, and check that a clip lands in the index. Run it in CI if the build time allows, otherwise on demand.
-12. **[server] WebRTC fallback for cameras without Push AV (MVP).** Hold a recording session through `camera_start_stream`, RTP to fMP4, into the ring and the recorder.
+12. **[server] WebRTC fallback for cameras without Push AV (MVP).** Hold a recording session through `camera_start_stream`, into the ring and the recorder. From rocko: the WebRTC source, which makes the offer, puts the camera's frames into the ring and records from them. This step relays its signalling through the Matter Server (open question 11), checks that host candidates are enough on a home network, and tests it on real Matter cameras.
 13. **[documentation] Docs: recording a Matter camera.** What a household needs, which cameras were tested and what works on each, what to do when a camera has no Push AV.
 
 ## Order
@@ -229,7 +237,7 @@ PushSession {
 - Steps 5 and 6 run in the Matter Server's repository and can start once the interface is agreed. Step 8 needs them, or `device_command` if the spike shows it is enough for a first version.
 - Step 7 can start at once. Steps 8, 9 and 10 need step 7.
 - Step 11 needs steps 3 to 9.
-- Step 12 builds the receiving WebRTC peer on the library chosen in step 1 of the live view plan, and needs the ring. It belongs to the MVP.
+- Step 12 builds the receiving WebRTC peer from rocko's WebRTC source, on the library chosen in step 1 of the live view plan, and needs the ring and step 7. It belongs to the MVP.
 - Step 13 comes last and is updated with every camera tested.
 
 ## Open questions
@@ -244,6 +252,7 @@ PushSession {
 8. **Certificate lifetimes.** How long are client and server certificates valid, and how does the app renew a camera's client certificate without a gap in recording?
 9. **Several Camera Assistant installations, or another recorder on the same camera.** Push AV transports are per fabric. Two recorders on one fabric would both need streams from the camera. Out of scope for the preview, but the setup should detect a transport it did not create.
 10. **Pre-roll limits.** The data model has no fixed maximum for `MaxPreRollLen`. A value that conflicts with the key-frame interval is refused, and the camera's buffer size is `MaxContentBufferSize`. How to turn these into the clamp for the per-camera setting is not clear from the research; the spike measures what cameras accept.
+11. **Signalling for the WebRTC fallback.** rocko's WebRTC source makes the offer and leaves the signalling to the client of its control API. Whether the Matter Server's `camera_start_stream` takes an offer from its client and passes the camera's answer and candidates back is not verified. Options: the Matter Server relays an offer made by Camera Assistant; or the camera makes the offer, and the WebRTC source learns to answer one. What decides it: the Matter Server's camera API, agreed with its maintainers together with the Push AV commands.
 
 ## Later, and what this must not block
 

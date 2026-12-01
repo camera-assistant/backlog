@@ -50,6 +50,13 @@ All three are in [home-assistant/core](https://github.com/home-assistant/core) u
 
 **Prior art for the API shape.** The Advanced Camera Card's engine interface ([engine.ts](https://github.com/dermotduffy/advanced-camera-card/blob/main/src/camera-manager/engine.ts)) queries events and recordings by camera, time window, label and zone, and has an event stream with new, update and end. The Music Assistant client ([music-assistant/client](https://github.com/music-assistant/client)) shows a client library with typed models shared with the server.
 
+**In rocko.** The server is built on [rocko](https://github.com/edenhaus/rocko), a media daemon for Home Assistant, written in Rust (see the [server foundation plan](server-foundation.md)). Two public projects next to it are prior art that this plan can take code from:
+
+- [rocko-clients](https://github.com/edenhaus/rocko-clients): a Python client (`rocko-client`, `asyncio`) whose models and command methods are generated from the JSON Schema bundle of rocko's control API, with contract tests against a running daemon.
+- [rocko-ha](https://github.com/edenhaus/rocko-ha): a custom integration that starts rocko or connects to a running one, and registers it as a `CameraWebRTCProvider`, so Home Assistant's cameras get live view from it.
+
+The client library and the integration of this plan are Camera Assistant's own and carry its name.
+
 ## Concept
 
 ```

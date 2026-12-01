@@ -511,8 +511,9 @@ Does not come along:
    reports module health in the API. A module crash never affects ingest or recording; a test
    proves it.
 7. **[server] Feed the substream to a module.** Takes a camera's substream from the ring and sends
-   it as access units. Uses the main stream when a camera has no substream and flags that in the
-   camera's health. Never blocks ingest.
+   it as access units. The feed starts in the camera worker of the substream, which holds the
+   ring. Uses the main stream when a camera has no substream and flags that in the camera's
+   health. Never blocks ingest.
 8. **[CI / tooling] Model builds.** Export YOLOX nano, tiny and small to ONNX, quantise, compile
    per target, score each result on the target or its simulator, and publish the files with their
    sha256. A fetcher in the server downloads and checks them at first start.
