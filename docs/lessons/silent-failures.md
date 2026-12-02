@@ -75,7 +75,7 @@ were found by reading code, not in a run.
 
 | What was run | What it measured |
 |---|---|
-| A bring-up harness that drives the vendor runtime directly | A crash and a threefold slowdown on a 16-bit float file, written up as Cairn's. Cairn's backend opened 8-bit files only, so neither could occur in it. |
+| A bring-up harness that drives the vendor runtime directly | A crash and a threefold slowdown on a 16-bit float file. Cairn's backend opened 8-bit files only, so neither could occur in it. |
 | A clip feed started before the detector, and looped | The head of the clip played while the model loaded, and timestamps wrapped on the loop. Results mapped to the wrong content; the comparison was withdrawn. |
 | One build twice on one 20-second clip, frames sampled by the wall clock | 88 and 89 lines with three in common. On another clip the share of gated samples read 67.0 % and then 57.4 %. |
 

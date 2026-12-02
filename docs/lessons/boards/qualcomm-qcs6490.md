@@ -1,6 +1,6 @@
 # Qualcomm QCS6490
 
-One board of the Radxa Dragon Q6A class (four A78 and four A55 cores) on mainline kernel 7.1.4,
+One Qualcomm QCS6490-class board (four A78 and four A55 cores) on mainline kernel 7.1.4,
 with a Buildroot host that ran Cairn as a container. The NPU (Qualcomm's HTP, architecture v68)
 was reached through QNN: ONNX Runtime 1.26.0, the `onnxruntime-qnn` provider 2.4.0 with QAIRT
 2.48.40, and the `ort` crate 2.0.0-rc.12. Decode was FFmpeg 7.1's `h264_v4l2m2m` on the Venus
@@ -239,4 +239,4 @@ uses, and withdrawal of the grant, which the developer noted and did not analyse
 - **The open sequence fits inside `DecodeStage`,** whose `push` receives every access unit.
 - **The plan does not say where health's CPU baseline runs.** Here it had to be a process that had not loaded QNN.
 - **The ladder comes along and its budgets are to be measured again,** as the plan says; six of seven here are sums on a latency.
-- **The model-builds step names YOLOX nano, tiny and small with "8-bit weights".** Here nano failed at 8-bit activations, and the yolo26 rungs are from a family the plan excludes.
+- **The model-builds step names YOLOX nano, tiny and small, and the plan's "Models" section asks for "8-bit weights".** Here nano failed at 8-bit activations, and the yolo26 rungs are from a family the plan excludes.
