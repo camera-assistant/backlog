@@ -248,7 +248,7 @@ Messages over a Unix socket. The exact encoding is an open question. The shapes:
 | `hello` | module → server | contract version, module name and version |
 | `probe` / `probe_result` | both | devices found, decoders available (codec, maximum size), models it can run, why something is not available; per model, an optional measured budget from the module's hardware profile |
 | `benchmark` / `benchmark_result` | both | for one model and input shape: run on a reference clip at rising stream counts, the highest count at which every stream kept its rate and the total passes per second there, and latency p50 and p95 of a pass |
-| `open_stream` | server → module | stream id, codec (H.264 or H.265), codec parameters, picture size, the model and input shape to use |
+| `open_stream` | server → module | stream id, codec (H.264 or H.265), codec parameters, picture size, the model and input shape to use, and a lossless flag that only the conformance kit sets |
 | `access_unit` | server → module | stream id, stream epoch, capture time, keyframe flag, bytes |
 | `set_mode` | server → module | stream id, mode (`motion`, `detect_on_motion`, `continuous`), target passes per second, optional motion zones |
 | `detect_window` | server → module | stream id, from, until (capture times): detect in this window whatever the mode (for a camera event, or to recheck a label that is present) |
@@ -492,11 +492,11 @@ Every module ships with a conformance kit and passes it before release:
 - **Behaviour.** The handshake, refusing an unknown contract version, a stream that stops, a
   corrupt access unit, a restart after a crash.
 - **A fixed feed.** The kit feeds a clip's access units in order, with the clip's own capture
-  times, never paced by the wall clock. It stays a bounded number of access units ahead of the last
-  result it got, enough for a decoder that reorders pictures, so the module is never behind. At
-  the end of the clip it closes the stream and waits for the last results. It checks that the
-  module dropped none.
-  So two runs of one build give the same detections. In Cairn, two runs of one build sampled by the wall clock
+  times, never paced by the wall clock. It opens the stream in the lossless mode of `open_stream`: there
+  the module host never drops, and when it is behind it stops reading from the socket, so the
+  kit's writes wait. At the end of the clip the kit closes the stream and waits for the last
+  results. It checks that the module dropped none. So two runs of one build give the same
+  detections. In Cairn, two runs of one build sampled by the wall clock
   shared three of 88 results.
 
 The kit is a command that runs against a module binary and writes a report. CI runs it for the CPU
@@ -604,7 +604,7 @@ Does not come along:
    detections, and run it for the CPU module in CI.
 4. **[server] The module host.** A shared crate that every module uses: the socket, the
    handshake, one pipeline per stream (decode, scale, motion check, inference), the sample gate
-   by capture time, the skipped mark, dropping to the next keyframe when behind, and `stats` with
+   by capture time, the skipped mark, dropping to the next keyframe when behind, the lossless mode for the conformance kit, and `stats` with
    delivered rates and wait and pass times apart. The `Board` and `DecodeStage` traits with an
    input width and height, the canary for model loads with the speed comparison after it, the
    CPU baseline in a process that never loaded the accelerator, stream opens that never wait

@@ -186,12 +186,18 @@ needs smaller pieces; that is for the live view plan (see "Later").
 - The video timestamp comes from the RTP timestamp (90 kHz for video).
 - **Capture time.** Every frame carries a capture time on the server's monotonic clock and its
   stream epoch. Where the camera sends RTCP sender reports, the worker maps each track's RTP
-  timestamps through them to one timeline for the whole camera: audio and video, and the main
-  stream and the substream. Both streams come from the same camera clock, so their offset is
-  exact even when the camera's wall clock is wrong. Without sender reports each track is mapped
-  by arrival time, no offset between the streams is applied, and stream health says so.
-- The wall clock is anchored at the server's clock when the first frame of a session arrives
-  and then runs on with the capture times. When the two clocks drift apart by more than a
+  timestamps through them, so the audio and the video of a connection share one timeline. The
+  main stream and the substream share one timeline as well where their sender reports show one
+  clock: the worker compares the reports of the two streams, and where they agree within a
+  limit, it maps both streams through them. The camera's wall clock may then be wrong; only the
+  offset between the streams counts. Where the reports do not agree, or a stream sends none,
+  each stream is mapped by its own arrival times, no offset between the streams is applied, and
+  stream health says so. Sender reports cannot show a delay that a stream picks up before they
+  are made, for example in a bridge between the camera and the server.
+- The wall clock of a frame comes from its capture time, through one mapping from the server's
+  monotonic clock to its wall clock. All streams of a camera share that mapping, and it stays
+  across reconnects, so a detection on the substream and the recording of the main stream agree
+  on the moment. When the server's wall clock and that mapping drift apart by more than a
   limit, the muxer re-anchors and marks a gap. The limit and the method are open question
   4; Moonfire's `design/time.md` is the reference to read first.
 - The camera's own wall clock is not trusted for the wall clock in the Preview.
@@ -390,9 +396,11 @@ Proposed in this plan (to confirm in review):
    an SEI recovery point as a keyframe; this step marks only IDR and IRAP pictures (decision
    12), so the ring, the muxer and live view all start at the same pictures. rocko's clock
    mapping reads the sender reports per connection; this step shares it between the
-   connections of one camera, so the main stream and the substream are on one timeline
-   ("Timing"). Tests with a picture that is not an IDR and has a recovery frame count above
-   zero, and with two streams whose sender reports share one camera clock.
+   connections of one camera where their reports show one clock, so the main stream and the
+   substream are on one timeline ("Timing"), and it gives the camera's streams one mapping from
+   the monotonic clock to the wall clock. Tests with a picture that is not an IDR and has a recovery frame count above
+   zero, with two streams whose sender reports share one camera clock, and with two streams whose
+   reports disagree.
 4. **[server] H.264 and H.265 to fMP4.** From rocko: the muxer (`ca-mux`) with parameter sets
    in `avcC` and `hvcC`, keyframe detection, `mfhd`, `tfdt` and composition offsets, on frames
    from the ring. This step brings it to the fragment format above: a fragment is cut at
