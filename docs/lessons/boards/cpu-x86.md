@@ -148,17 +148,18 @@ both checked against pinned sha256 values.
 - **A benchmark, not a profile, fits what was seen.** The plan benchmarks CPU hosts because
   they differ too much for profiles. One file on one board read 40.63 to 202.53 ms across
   governors and processes.
-- **The plan's Green estimate is still an estimate.** The plan expects one or two cameras of
-  continuous detection on a Green or Raspberry Pi 4 "with a very small model … (estimate, to be
-  measured)". Cairn measured one camera with YOLOX-tiny at 1.13 to 1.35 passes a second and
-  nothing smaller.
+- **The plan's Green figure for the smallest model is still to be measured.** The plan cites
+  Cairn's YOLOX-tiny figure and leaves what a Green or Raspberry Pi 4 carries "with the smallest
+  model, continuously or only on motion" to be measured. Cairn measured one camera with
+  YOLOX-tiny at 1.13 to 1.35 passes a second and nothing smaller.
 - **The Intel module starts from nothing measured.** The plan has Quick Sync or VAAPI decoding
   and OpenVINO inference, and open question 8 weighs OpenVINO directly against ONNX Runtime's
   OpenVINO provider, which reuses Cairn's engine. Cairn has no OpenVINO code, and its VAAPI and Quick Sync decode
   code never ran on hardware.
-- **Builds meet the C library question.** [Project setup](../../plans/project-setup.md) puts
-  the image on glibc and leaves the server binaries' C library open. Every build on this page
-  was against glibc, and the static link failed on a glibc version difference.
+- **Builds meet the C library choice.** [Project setup](../../plans/project-setup.md) keeps
+  the image on glibc, builds the server's binaries static on musl, and builds detection modules
+  against what their runtime needs. Every build on this page was against glibc, and the static
+  link failed on a glibc version difference.
 - **The plan pins models and vendor runtimes; it does not say where ONNX Runtime comes from.**
   Its licence rules cover Rust dependencies, FFmpeg (a build without the GPL parts), models and
   closed runtimes;

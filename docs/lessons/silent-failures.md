@@ -89,24 +89,27 @@ with no error.
   in the module host compares completed passes with a CPU baseline and reports `degraded`. In
   Cairn that comparison, not the load in a child process, is what showed passes at the CPU
   rate.
-- **The canary carries over for what it does.** The [detection plan](../plans/detection.md)
-  uses it against a runtime that aborts on a bad model file. Cairn's passed while passes ran
-  on the CPU.
-- **The CPU baseline needs to be pinned to the CPU.** The plan does not say where the module
-  host takes it. Taken in the process that holds the accelerator, Cairn's ran on the NPU and
-  read a ratio of 1.04; Cairn's readings for one model also differed fourfold between
-  set-ups.
+- **The canary carries over, with the speed check after it.** The
+  [detection plan](../plans/detection.md) uses it against a runtime that aborts on a bad model
+  file, and compares the time of passes after the load with the CPU baseline. Cairn's canary
+  passed while passes ran on the CPU.
+- **The CPU baseline is pinned to the CPU.** The plan's module host takes it in a process that
+  never loaded the accelerator's runtime. Taken in the process that holds the accelerator,
+  Cairn's ran on the NPU and read a ratio of 1.04; Cairn's readings for one model also differed
+  fourfold between set-ups.
 - **The conformance kit's expected detections are a per-frame check.** Labels and boxes per
   clip, with a tolerance on score, are the kind of check that failed the builds above.
   Tensor similarity and pass time did not.
-- **"On the target or its simulator" conflicts with one result.** The model builds step
-  allows either. One Cairn defect showed only on the Qualcomm NPU, with every CPU run clean.
-  The plan's "two quantisation defects … only showed on the NPU" is one in Cairn's notes.
+- **Scoring on the target carries over.** The model builds step scores each model on the
+  target itself before release, and uses a simulator only in development. One Cairn defect
+  showed only on the Qualcomm NPU, with every CPU run clean.
 - **No user settings removes most inert settings.** The plan has no settings for models,
   rates or tiers. Constants in code and a board's own values can still be accepted and never
   act.
-- **The kit's reference clips need a fixed feed.** The plan does not say how clips are paced
-  or sampled. With wall-clock sampling two runs of one build shared three lines, so expected
+- **The kit's reference clips have a fixed feed.** The plan feeds a clip's access units in
+  order with the clip's own capture times, never paced by the wall clock. With wall-clock
+  sampling two runs of one build shared three lines, so expected
   detections per frame would not repeat.
-- **The smallest YOLOX on a Green is open.** The plan builds it as a default. Cairn has only
+- **The smallest YOLOX on a Green is open.** The plan builds it and ships it for a target only
+  where it passes the accuracy check. Cairn has only
   the simulator result for it at 8 bits, and that failed.
