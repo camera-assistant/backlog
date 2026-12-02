@@ -136,10 +136,11 @@ export. It was carried to the new file because its p50 of 10.38 ms "matches"; th
 campaign read 14.47 ms. The ladder names the hardware decoder; the boundary cells used
 software decode, and no cell opened more than eight hardware sessions.
 
-**Three rungs from a family the notes label AGPL.** Cairn's notes label the yolo26 rows "AGPL"
-or "AGPL/Enterprise" and record the family as AGPL-3.0, "code AND weights". Its three rungs are
-files the operator installs apart; they are kept out of the repository and the container image
-and skipped with a warning while absent. They are 16-bit because files of this family, with
+**Three rungs from a family whose model card names AGPL.** Cairn's notes label the yolo26 rows
+"AGPL" or "AGPL/Enterprise", from a developer's reading of the family's model card, which they
+noted as AGPL-3.0 for "code AND weights". On that reading, Cairn kept the three rungs as files
+the operator installs apart: out of the repository and the container image, and skipped with a
+warning while absent. The reading was not reviewed. They are 16-bit because files of this family, with
 boxes and scores in one output, scored exactly 0.0000 at 8-bit activations (the output took a
 scale of about 2.75, which left no score codes) and kept 92 to 138 codes at 16 bits.
 
@@ -192,7 +193,7 @@ compared on the NPU with the same file on the board's CPU, frame by frame over t
 12 passed in both campaigns, and the defective file, as a control, showed a plateau at 0.578
 against 0.913 both times.
 
-## Long runs, memory, licence
+## Long runs, memory, licence terms
 
 **Long runs.** The longest was 4.84 days in the container with two real cameras at `schedutil`:
 no restart, and the NPU reported available in all 6,964 samples.
@@ -202,18 +203,20 @@ huge-page setting it read 480.7 MB PSS on one boot. One later pass over the note
 changes in Cairn's releases and another finds them in a development image only. See
 [Memory](../memory.md).
 
-**Licence.** Cairn's notes record a reading of the licence PDF in the `onnxruntime-qnn` 2.4.0
-wheel (the vendor's "AI Stack License") by the project; no legal review is recorded. The note
-quotes § 1(iv): "distribute and sublicense the Software solely in object code format and as
-incorporated in Your software application … For the avoidance of doubt, nothing herein grants
-You a license to distribute or sublicense the Software on a standalone basis." Its verdict is
-"PERMITTED, via the PyPI wheel channel". It records these obligations: carry
-`Qualcomm_LICENSE.pdf`, `ThirdPartyNotices.txt` and `LICENSE` beside the libraries; no
-standalone image or archive of them; no reverse engineering and no `strip`; a prohibited-use
-list that the note summarises as "biometric identification / emotion recognition /
-predictive-policing style uses"; and that the grant is revocable. It records that an earlier
-"forbidden" reading applied to the account-gated SDK download, a different channel with its
-own agreement, and that `libcdsprpc.so` is not vendor code.
+**Licence terms of the vendor libraries: a developer's working theory.** No lawyer reviewed
+this, and it is not a statement of what the licence allows. A Cairn developer read the licence
+PDF that comes inside the `onnxruntime-qnn` 2.4.0 wheel. The clause they went by is § 1(iv):
+"distribute and sublicense the Software solely in object code format and as incorporated in
+Your software application … For the avoidance of doubt, nothing herein grants You a license to
+distribute or sublicense the Software on a standalone basis." Their theory was that libraries
+taken from that wheel could go inside an application image, with the wheel's three notice
+files (`Qualcomm_LICENSE.pdf`, `ThirdPartyNotices.txt`, `LICENSE`) beside them and unmodified,
+and could not be offered as an archive or image on their own. Their evidence was that clause
+and that the wheel is published openly. An earlier, stricter theory had come from the
+agreement on the vendor's account-gated SDK download, which is a different channel with a
+different text. The same PDF also has terms on reverse engineering, a list of prohibited
+uses, and withdrawal of the grant, which the developer noted and did not analyse.
+`libcdsprpc.so` was built from the open `quic/fastrpc` source and is not from the wheel.
 
 ## Not tested
 

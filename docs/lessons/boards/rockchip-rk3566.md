@@ -174,7 +174,8 @@ activations per tensor. An operation that fell back to the CPU showed only in a 
 model differed by 105 to 240 bytes with the same results, so Cairn published the file it had
 scored.
 
-**The recipe Cairn ended with for YOLOv9** (from an MIT-licensed rewrite). For YOLOv9-t and -s
+**The recipe Cairn ended with for YOLOv9** (models from a rewrite whose repository carries an
+MIT licence file; see [the differences page](../differences.md) on its weight files). For YOLOv9-t and -s
 the first class convolution's outputs were clamped at ±32 before their activation: one or two
 of 80 channels reached 85 to 627 against a median of 6 to 7. YOLOv9-m had no such channels and
 was left unclamped. Calibration used COCO frames: `mmse` on 100 for YOLOv9-t, `normal` on 200
@@ -218,7 +219,8 @@ available memory was 2.43 GB at the lowest of 2.73 GB idle, at 33.8 °C
 - Seccomp or Landlock filtering on this kernel. Every container ran with seccomp unconfined.
 - H.265 through MPP. Only H.264 was bound and run.
 - The mainline kernel's decoder and scaler drivers, any other kernel, any other RK35xx chip.
-- A redistribution licence for librknnrt. Cairn's notes record only a planning assumption.
+- Whether librknnrt may be redistributed. Cairn fetched it at first start on the assumption
+  that it may not; no licence text was read for that.
 - Any run with both models (detector and embedding network) longer than two minutes.
 - Any budget at `performance`. Any YOLOv9 or 640×384 run longer than 120 seconds, or repeated.
 - 8-bit RF-DETR and 8-bit YOLOX-nano on the board; accuracy of any 640×384 build on the board.
@@ -237,4 +239,5 @@ available memory was 2.43 GB at the lowest of 2.73 GB idle, at 33.8 °C
 - **"The target or its simulator" gave different results here:** one graph the simulator
   reported as matching had wrong boxes on the board, and AP differed by up to 0.68.
 - **Shipping the runtime (open question 3) stays open.** `Board::artifacts` matches Cairn's
-  fetch at first start; Cairn's notes record non-redistribution only as a planning assumption.
+  fetch at first start. Cairn fetched it that way on an assumption that it may not be
+  redistributed; no licence text was read, so the assumption is untested.

@@ -160,6 +160,7 @@ both checked against pinned sha256 values.
   the image on glibc and leaves the server binaries' C library open. Every build on this page
   was against glibc, and the static link failed on a glibc version difference.
 - **The plan pins models and vendor runtimes; it does not say where ONNX Runtime comes from.**
-  Its licence rules cover Rust dependencies, FFmpeg (an LGPL build), models and closed runtimes;
+  Its licence rules cover Rust dependencies, FFmpeg (a build without the GPL parts), models and
+  closed runtimes;
   models and downloaded runtimes carry a pinned sha256. Cairn's ONNX Runtime download failed
   once at its upstream address.
