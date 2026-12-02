@@ -25,7 +25,13 @@ each chapter is a reading of the plans.
 | [Where the results and the plans differ](differences.md) | Every place a result needs something the plans do not have, or sits against a plan statement |
 
 Figures for one board in detail (timing tables per model, device and container needs, vendor
-runtime behaviour) are not in these pages; board pages are to follow.
+runtime behaviour, the conversion recipe for that chip) are in the board pages:
+
+| Board page | Hardware |
+|---|---|
+| [Rockchip RK3566](boards/rockchip-rk3566.md) | Home Assistant Green, on Rockchip's kernel: MPP, RGA, RKNN |
+| [Qualcomm QCS6490](boards/qualcomm-qcs6490.md) | Mainline kernel: Venus through V4L2, the NPU through ONNX Runtime's QNN provider |
+| [CPU and x86](boards/cpu-x86.md) | No accelerator: ONNX Runtime on the CPU, software decode |
 
 ## The largest effects
 
