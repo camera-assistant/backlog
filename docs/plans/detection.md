@@ -487,8 +487,9 @@ Every module ships with a conformance kit and passes it before release:
 - **Behaviour.** The handshake, refusing an unknown contract version, a stream that stops, a
   corrupt access unit, a restart after a crash.
 - **A fixed feed.** The kit feeds a clip's access units in order, with the clip's own capture
-  times, never paced by the wall clock, and checks that the module dropped none. So two runs of
-  one build give the same detections. In Cairn, two runs of one build sampled by the wall clock
+  times, never paced by the wall clock. It waits for the result of each sample before it sends the
+  frames after it, so the module is never behind, and it checks that the module dropped none.
+  So two runs of one build give the same detections. In Cairn, two runs of one build sampled by the wall clock
   shared three of 88 results.
 
 The kit is a command that runs against a module binary and writes a report. CI runs it for the CPU

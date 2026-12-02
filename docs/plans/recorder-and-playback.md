@@ -120,7 +120,9 @@ plan, unchanged.
   - the recording fell behind and reported a gap (ingest plan, "The ring").
 - A segment starts only at a video fragment that starts with a keyframe, so every segment can
   be played on its own. A fragment that continues a group of pictures past the muxer's bound
-  (ingest plan, decision 4) always goes into the segment that is open.
+  (ingest plan, decision 4) always goes into the segment that is open. Ingest reconnects a
+  stream that sends no keyframe within a fixed limit (ingest plan, decision 11), so a segment is
+  never longer than its target length plus that limit.
 - While a file is open, the writer appends one fragment at a time. It flushes after each
   fragment and syncs to disk when the file is closed and at a fixed interval while it is open
   (open question 2). After a crash the file is readable up to the last whole fragment.

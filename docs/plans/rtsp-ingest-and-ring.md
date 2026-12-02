@@ -207,7 +207,10 @@ worker.
   least the current group of pictures, from its last keyframe on. So a new viewer gets a first
   picture at once, a recording starts at a keyframe without waiting, and a viewer's keyframe
   request is answered from the ring. This costs one group of pictures of memory per open
-  stream.
+  stream. The memory limit below wins over this rule: when the current group of pictures alone
+  reaches the limit, the ring drops that group and keeps frames again from the next keyframe.
+  Until then a new viewer and a new recording wait for that keyframe, and health reports it.
+  A recording that already runs is not touched, because it has every frame after its start.
 - **Size.** It is longer only by the camera's pre-roll. It keeps at least the configured
   pre-roll back to a keyframe: the oldest group of
   pictures it keeps starts at or before "now minus pre-roll". So pre-roll always starts with a
@@ -243,6 +246,13 @@ worker.
   session is torn down and reconnected, even though the TCP connection is still open. A silent
   audio track never ends a session whose video still flows: stream health reports the audio as
   silent.
+- **A stream without keyframes**: when no keyframe has arrived for a fixed limit, the session
+  is torn down and reconnected as well, because a camera normally starts a new connection with
+  a keyframe. The
+  limit is a constant in code (a starting value of 60 seconds, which step 2 checks against real
+  cameras). Stream health reports it, and the probe's warning tells the user to set a fixed
+  keyframe interval in the camera. This bounds what one group of pictures can cost: memory in
+  the ring, the length of a segment file, and the wait of a new viewer.
 - **Timestamp problems**: a timestamp that goes backwards or jumps far ahead starts a new init
   id (a gap) instead of passing on a broken timeline.
 - **Health**: per stream: state (`connecting`, `streaming`, `reconnecting`, `refused`), codec,
@@ -335,15 +345,17 @@ Proposed in this plan (to confirm in review):
 9. **RTP over TCP by default.** Reason: no packet loss and no reordering on a busy Wi-Fi
    network. Over UDP, rocko's RTSP source has no reorder buffer and drops a packet that
    arrives after a later one.
-10. **The ring always holds the current group of pictures of an open stream,** and more only by
-    the camera's pre-roll. Reason: a viewer gets a first picture at once, a recording starts at
+10. **The ring always holds the current group of pictures of an open stream,** up to the ring's
+    memory limit, and more only by the camera's pre-roll. Reason: a viewer gets a first picture at once, a recording starts at
     a keyframe without waiting, and a viewer's keyframe request is answered from the ring. The
     cost is one group of pictures of memory per open stream.
 11. **Fixed stall limits, for video only.** A stream without a video frame for a fixed limit is
     reconnected; a silent audio track is reported, and never ends a session whose video flows.
     Reason: a fixed limit is simpler, and a camera whose video frames come further apart than
     the limit has not been shown to exist. Silent audio says nothing about whether the video
-    still arrives, and ending the session for it would cost video.
+    still arrives, and ending the session for it would cost video. A stream without a keyframe
+    for a longer fixed limit is reconnected as well, which bounds what one group of pictures can
+    cost in the ring, in a segment file and in a viewer's wait.
 12. **Only an IDR or IRAP picture is a keyframe.** A picture with an SEI recovery point is not a
     place to cut, to start pre-roll or to start a viewer. The probe warns about a camera that
     sends no keyframe within a few seconds. Reason: a recording that starts at a recovery point
@@ -409,14 +421,16 @@ Proposed in this plan (to confirm in review):
    set. This step adds `subscribe(start)` with `Now` and `Back(duration)`, the size rule from
    the camera's pre-roll on top of the current group of pictures (decision 10), and the health
    report when the memory limit drops a group of pictures. Unit tests with fake frames,
-   including slow and fast consumers.
+   including slow and fast consumers and a group of pictures larger than the memory limit.
 8. **[server] Reconnects and stall detection.** From rocko: reconnect with a backoff from 1 s
    to 60 s with jitter, reset after a minute of streaming; a stall watchdog; a new epoch on a
    timestamp jump or a reconnect; and the start and stop of a worker on demand. rocko's
    watchdog also ends the connection after 10 s without audio, while video still flows; this
-   step reports silent audio in stream health instead (decision 11). Gaps become new init ids
-   in the muxer (step 4). Tests with rocko's simulated camera, which stalls, closes and jumps,
-   and a test with a stream whose audio goes silent while its video flows.
+   step reports silent audio in stream health instead (decision 11), and it adds the reconnect
+   of a stream that sends no keyframe within the limit. Gaps become new init ids in the muxer
+   (step 4). Tests with rocko's simulated camera, which stalls, closes and jumps, a test with a
+   stream whose audio goes silent while its video flows, and a test with a stream that sends no
+   further keyframe.
 9. **[server] Stream health.** The health items per stream and the `stream_status` event, so
    the web interface and Home Assistant can show them. They build on the numbers per stream
    that rocko's code reports.

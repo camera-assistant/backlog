@@ -142,7 +142,7 @@ Assistant Supervisor.
   each datagram that a viewer sends to the worker of its session: RTCP reports, connectivity
   checks and talk-back audio. And a viewer that is reached through a TURN relay over TCP or TLS
   gets its packets through the process supervisor, which owns that connection, because a worker
-  may open TCP connections only to its camera. All other video to viewers leaves the worker
+  may open TCP connections only to the ports of its camera's streams. All other video to viewers leaves the worker
   directly, and a WebRTC camera sends its media to sockets of the worker's own.
 - When a camera is changed or removed in the registry, its worker is stopped and started again
   with the new settings. Nothing else in the server holds a camera's connections.
