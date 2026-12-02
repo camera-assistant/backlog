@@ -211,9 +211,11 @@ handing the scaler's buffer to the NPU saved about 1 ms of a 46 to 51 ms sample 
 A `Frame::Device` is copied to host memory before the pass, unless its board's backend takes it
 directly.
 
-The outputs (`Tensors`) are read as floats, or as 8-bit integer codes with their scale and zero
-point where the backend holds them that way. Boxes are then decoded from the integers. On the
-RK3566 this took fetching and decoding the outputs from 7.4 + 2.5 ms to 0.1 + 1.5 ms a pass.
+The outputs (`Tensors`) are floats. A backend may keep a faster path inside itself here as well,
+where it is checked for the model. On the RK3566, reading the outputs of YOLOv9-t as 8-bit codes
+from bound memory took fetching and decoding them from 7.4 + 2.5 ms to 0.1 + 1.5 ms a pass. It
+needed a bound input and a sync call per output, and YOLOX's output came back wrong that way and
+stayed on the float fetch.
 
 Besides the chain, the module host:
 
@@ -249,7 +251,7 @@ Messages over a Unix socket. The exact encoding is an open question. The shapes:
 | `open_stream` | server → module | stream id, codec (H.264 or H.265), codec parameters, picture size, the model and input shape to use |
 | `access_unit` | server → module | stream id, stream epoch, capture time, keyframe flag, bytes |
 | `set_mode` | server → module | stream id, mode (`motion`, `detect_on_motion`, `continuous`), target passes per second, optional motion zones |
-| `detect_window` | server → module | stream id, from, until (capture times): detect in this window whatever the mode (for a camera event) |
+| `detect_window` | server → module | stream id, from, until (capture times): detect in this window whatever the mode (for a camera event, or to recheck a label that is present) |
 | `motion` | module → server | stream id, stream epoch, capture time, active or not, changed area |
 | `detections` | module → server | stream id, stream epoch and capture time of the frame, whether the frame got a model pass or the motion check skipped it, list of `{label, score, box}` with the box in coordinates from 0 to 1 |
 | `stats` | module → server | per stream: frames decoded, passes run and passes delivered per second, samples skipped by the motion check, frames dropped, queue length; the time a frame waited for the model and the time of the pass, apart |
@@ -275,7 +277,7 @@ the core services started, and the fake module used in tests.
 ```rust
 pub trait Detector: Send {
     async fn probe(&mut self) -> Result<ProbeResult>;
-    async fn benchmark(&mut self, model: &ModelId) -> Result<BenchmarkResult>;
+    async fn benchmark(&mut self, model: &ModelId, input: InputShape) -> Result<BenchmarkResult>;
     async fn open_stream(&mut self, stream: StreamSpec) -> Result<()>;
     /// Never blocks. A module that is behind drops to the next keyframe itself.
     fn push(&self, stream: StreamId, unit: AccessUnit);
@@ -344,9 +346,9 @@ The server decides per camera how much analysis it runs. Nobody picks a model or
 
 1. **Probe.** At start, and when a module appears or goes, the server asks every module what it
    can do.
-2. **Measure.** For each module and model it runs a short benchmark on a reference clip, at
-   rising stream counts. A budget worked out from the latency of one stream missed the measured
-   limit in Cairn, by 24 % for one model. It stores the result per host, and measures again after
+2. **Measure.** For each module, model and input shape it runs a short benchmark on a reference
+   clip, at rising stream counts. A budget worked out from the latency of one stream was about
+   19 % under the measured limit in Cairn for one model. It stores the result per host, and measures again after
    an update of the module or the model. Where the module's hardware profile gives a measured
    budget for a model, the server uses that budget and runs no benchmark for it.
 3. **Plan.** It chooses per camera a step, a rate, a model and its input shape, so that the
@@ -374,8 +376,8 @@ With several modules on one host (for example the CPU and Intel graphics), the p
 camera to one module and fills the fastest one first.
 
 **Hardware profiles.** For a chip that a module knows, the module ships a hardware profile: a
-ladder of models with a measured budget each, measured by the module's bench scripts on that
-hardware. The module reports these budgets in `probe_result`, and the planner uses them as it uses
+ladder of models, each with its input shape and a measured budget, measured by the module's bench
+scripts on that hardware. The module reports these budgets in `probe_result`, and the planner uses them as it uses
 benchmark results. The benchmark runs only for models without such a budget, for example on the
 CPU and on Intel graphics, where hosts differ too much for profiles.
 
@@ -393,7 +395,10 @@ treats the budget as missing and benchmarks the model.
 The server turns detections into presence per camera and label: `present` from the first
 confirmed detection, `cleared` after the label has not been seen for some time. Confirmation and
 the clear time are constants in code, tuned on the reference clips. Only frames that got a model
-pass count: a sample that the motion check skipped neither confirms nor clears a label. Presence
+pass count: a sample that the motion check skipped neither confirms nor clears a label. While a
+label is present, the server asks for a detection window (`detect_window`) at a fixed recheck
+interval, a constant in code, so a pass runs even when the motion check sees nothing. A label is
+then cleared by passes that find nothing, and something that stands still stays present. Presence
 goes to the event logic, which builds events with a start, an end and labels. Tier 1 runs no
 tracker.
 
@@ -487,8 +492,10 @@ Every module ships with a conformance kit and passes it before release:
 - **Behaviour.** The handshake, refusing an unknown contract version, a stream that stops, a
   corrupt access unit, a restart after a crash.
 - **A fixed feed.** The kit feeds a clip's access units in order, with the clip's own capture
-  times, never paced by the wall clock. It waits for the result of each sample before it sends the
-  frames after it, so the module is never behind, and it checks that the module dropped none.
+  times, never paced by the wall clock. It stays a bounded number of access units ahead of the last
+  result it got, enough for a decoder that reorders pictures, so the module is never behind. At
+  the end of the clip it closes the stream and waits for the last results. It checks that the
+  module dropped none.
   So two runs of one build give the same detections. In Cairn, two runs of one build sampled by the wall clock
   shared three of 88 results.
 
@@ -572,9 +579,12 @@ Does not come along:
 14. **A model ships for a target only after it is scored on that target.** The widths of weights
     and activations are part of its build. Reason: quantisation defects can show on one
     accelerator only, and a simulator's score is not the board's.
-15. **`Backend` takes its input in host memory and may offer its outputs as 8-bit codes.**
-    Reason: reading outputs as 8-bit codes saved about 8 ms a pass on the RK3566; a device-buffer
-    input saved about 1 ms (about 2 %), which a backend can still do inside itself.
+15. **`Backend` takes its input in host memory and gives its outputs as floats; a backend may keep
+    faster paths inside itself.** Reason: every backend has the float path, and it is the one that
+    gave right outputs for YOLOX. A device-buffer input saved about 1 ms a pass (about 2 %) on the
+    RK3566. Reading outputs as 8-bit codes from bound memory saved about 8 ms a pass for another
+    model family there, but it needs a bound input and gave wrong outputs for YOLOX. Such a path
+    is a backend's own, checked per model.
 
 ## Steps
 
@@ -620,8 +630,8 @@ Does not come along:
    during development), and publish the files that pass with their sha256. A size that fails the
    accuracy check on a target does not ship for it. A fetcher in the server downloads and checks
    the files at first start.
-9. **[server] Benchmark the host.** Runs the benchmark per module and model at rising stream
-   counts, stores the results with the CPU governor, and runs again after an update of a module
+9. **[server] Benchmark the host.** Runs the benchmark per module, model and input shape at rising
+   stream counts, stores the results with the CPU governor, and runs again after an update of a module
    or a model. Skips models that have a budget from the module's hardware profile, unless the
    host's governor differs from the profile's.
 10. **[server] The planner.** Chooses the step, rate, model, input shape and module per camera,
@@ -630,7 +640,7 @@ Does not come along:
 11. **[server] Detection on camera events.** A camera event from Home Assistant or a Matter zone
     event opens a detection window on that camera, whatever its step.
 12. **[server] Tier 1 presence.** Turns detections into present and cleared per camera and label,
-    counting only frames that got a model pass, and hands them to the event logic. The label set follows Matter's `IdentifiedObject` tags.
+    counting only frames that got a model pass, with the recheck of a present label, and hands them to the event logic. The label set follows Matter's `IdentifiedObject` tags.
 13. **[hardware] Intel module: OpenVINO inference.** Inference on the graphics, or on the NPU of
     an Intel Core Ultra, with software decoding first.
 14. **[hardware] Intel module: Quick Sync decoding.** Hardware decoding of H.264 and H.265 for
