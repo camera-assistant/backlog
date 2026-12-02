@@ -239,4 +239,4 @@ uses, and withdrawal of the grant, which the developer noted and did not analyse
 - **The open sequence fits inside `DecodeStage`,** whose `push` receives every access unit.
 - **The plan does not say where health's CPU baseline runs.** Here it had to be a process that had not loaded QNN.
 - **The ladder comes along and its budgets are to be measured again,** as the plan says; six of seven here are sums on a latency.
-- **The model-builds step names YOLOX nano, tiny and small, and the plan's "Models" section asks for "8-bit weights".** Here nano failed at 8-bit activations, and the yolo26 rungs are from a family the plan excludes.
+- **The model-builds step names YOLOX nano, tiny and small, ships a size only where it passes the accuracy check on the target, and chooses the widths of weights and activations per target and model.** Here nano failed at 8-bit activations, and the yolo26 rungs are from a family the plan excludes.
