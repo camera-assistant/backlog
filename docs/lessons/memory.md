@@ -108,17 +108,18 @@ were 4 to 5 minutes on one camera.
 - **Smaller decoder pools carry over to `DecodeStage`,** where the decoder is opened. The
   figure is for one Qualcomm decoder at one resolution.
 - **A cached compiled context carries over to `Backend`** where a runtime compiles on the
-  device. The detection plan does not name a place for the cached file.
-- **The huge-page setting is the host's.** Nothing in the plans sets it. Using the result needs
-  either the host setting or an opt-out made by the module process itself; Cairn tried only the
-  first, by hand, on one boot.
-- **The arena cap is a glibc setting.** The project setup plan puts vendor runtimes on glibc, so
-  it can apply to a module. rocko's build files describe a static musl binary on a `scratch`
-  image, so it does not apply to workers built that way.
-- **A process per camera connection has no measurement in Cairn.** The plan starts one sandboxed
-  worker per camera connection, two for a camera with a substream, each with capped memory.
-  rocko's load test measured about 15 MiB per worker and 7 MiB for the process supervisor, on
-  x86-64; the plan records no measurement on a Green or a Raspberry Pi. Cairn ran as one
-  process, so its 7 MB per camera is growth inside a process, not the cost of a process.
-- **A reading soon after start was wrong by a factor of three.** The plan's step that measures
-  memory per worker and per module does not say how long after start it reads.
+  device. The detection plan gives each module a writable cache folder for such files.
+- **The huge-page setting is the host's.** The server foundation plan leaves it to the host,
+  and every process of the server turns transparent huge pages off for itself, the detection
+  modules included. Cairn tried only the host setting, by hand, on one boot.
+- **The arena cap is a glibc setting.** The project setup plan builds detection modules
+  against what their runtime needs, which is glibc for vendor runtimes, so it can apply to a
+  module. It builds the server's own binaries static on musl, so it does not apply to workers.
+- **A process per camera has no measurement in Cairn.** The plan starts one sandboxed worker per
+  camera, which holds the main stream and the substream, with capped memory. rocko's load test
+  measured about 15 MiB per worker, with one connection, and 7 MiB for the process supervisor,
+  on x86-64; the plan measures a worker with both streams on a Green and a Raspberry Pi. Cairn
+  ran as one process, so its 7 MB per camera is growth inside a process, not the cost of a
+  process.
+- **A reading soon after start was wrong by a factor of three.** The plans' steps that measure
+  memory per worker and per module read it after hours of running.

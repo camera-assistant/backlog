@@ -132,30 +132,32 @@ motion check closing on still scenes.
   it did in Cairn.
 - **Duplicated contexts carry over.** `Backend::sibling` is this call, and a `Provider` names
   how many contexts to hold. Cairn's count of three was chosen at `schedutil`.
-- **The governor and the performance mode are outside the plans.** The governor is a host
-  setting that an app does not own. A hardware profile's budget holds for the governor it was
-  measured at, and the plans do not record one.
-- **The planner would need a cap below the ceiling, per camera.** The plan keeps expected load
-  under a share of measured capacity and steps down when a module drops frames. In Cairn the
+- **The governor is recorded, not set.** The governor is a host setting that an app does not
+  own. A hardware profile records the governor its budgets were measured under, and the server
+  benchmarks a model where the host runs another. The performance mode is outside the plans.
+- **The planner stays below the ceiling.** The plan keeps expected load under a share of
+  measured capacity, below the highest stream count that held, with a rate per camera, and
+  steps down when a module drops frames. In Cairn the
   total fell and the spread appeared only once demand passed the ceiling; a per-camera rate
   set from the budget kept every camera even.
-- **The `benchmark` message leaves the number of streams open.** It reports sustained passes
-  a second for one model on a reference clip, and does not say how many streams feed that
-  run. Cairn's budgets that held came from runs at rising camera counts. The plan's hardware
-  profiles take that route; its benchmark for hosts without a profile is not specified that
-  far.
-- **`stats` would need wait and run apart.** `health` already times passes without the queue
-  wait. `stats` carries one latency. The plan's health margin quotes passes 1.4 to 1.7 times
-  slower on two contexts; Cairn read 1.7 to 2.6 times on three, at `performance`.
-- **A compiled-context cache needs a place to write.** The module is its own process, so the
-  memory saving lands there. The plans name no writable cache for a module.
+- **The `benchmark` message runs at rising stream counts.** It reports the highest count at
+  which every stream kept its rate and the total passes a second there. Cairn's budgets that
+  held came from runs at rising camera counts.
+- **`stats` carries wait and run apart.** `health` times passes without the queue wait, and
+  `stats` reports the wait for the model and the time of the pass apart. The plan's health
+  margin quotes passes 1.4 to 1.7 times slower on two contexts; Cairn read 1.7 to 2.6 times on
+  three, at `performance`.
+- **A compiled-context cache has a place to write.** The module is its own process, so the
+  memory saving lands there, and the core services give each module a writable cache folder.
 - **Restarts are counted per board, and the plan does not count them.** Module supervision
-  restarts with a back-off that grows; the plan already notes that a restart may not bring an
-  accelerator back and keeps a `degraded` module out. Cairn's Qualcomm limit was a number of
-  sessions since boot, whatever the time between them.
-- **Killing a wedged module is open.** The plan kills a module whose call runs past its
-  deadline. Cairn has one kill in the middle of a pass with a normal run after it, and aborts
-  and hangs when a process exited during the vendor's release.
-- **Linking a module in (open question 12)** would put the exit aborts, the session limit and
-  the compile time in the server process. In Cairn the engine was linked into the host
-  process, and that is where each was met.
+  restarts with a back-off that grows steeply; the plan already notes that a restart may not
+  bring an accelerator back and keeps a `degraded` module out. On the QCS6490 class the module
+  keeps one session open while it runs and opens none for a probe. Cairn's Qualcomm limit was a
+  number of sessions since boot, whatever the time between them.
+- **Killing a wedged module rests on one run.** The plan kills a module whose call runs past
+  its deadline, and on the QCS6490 class releases sessions on one thread before an exit.
+  Cairn has one kill in the middle of a pass with a normal run after it, and aborts and hangs
+  when a process exited during the vendor's release.
+- **A module is never linked in** (decision 1 of the detection plan). Linked in, the exit
+  aborts, the session limit and the compile time would sit in the server process. In Cairn
+  the engine was linked into the host process, and that is where each was met.
