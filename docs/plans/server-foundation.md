@@ -99,8 +99,9 @@ plan:
 | **Detection modules** | Separate processes, compressed substream in, detections out | Later plans |
 | **API** | WebSocket and HTTP, versioned schema | This plan |
 | **Camera registry** | Cameras, stream sources, credentials, recording mode | This plan |
-| **Process supervisor** | Starts, watches and restarts the camera workers and the helper processes | This plan |
-| **Camera worker** | One process per camera connection: holds the connection, the ring and the live sessions of that stream | This plan; RTSP ingest and the ring |
+| **Process supervisor** | The main process. Starts, watches and restarts the camera workers, the core services and the detection modules; hands each consumer the pipe it reads | This plan |
+| **Camera worker** | One process per camera: holds all connections of that camera, their rings and the live sessions of their viewers | This plan; RTSP ingest and the ring |
+| **Core services** | One process for the camera registry, the recorder's files and index, the storage manager, the event logic, playback, the API and the web interface | This plan and the plans of those parts |
 
 The process supervisor is part of the server. "Supervisor" alone, in every plan, means the Home
 Assistant Supervisor.
@@ -108,46 +109,91 @@ Assistant Supervisor.
 ### Process model and supervision
 
 - The server is a small group of processes. Each one runs its own async runtime (Tokio).
-- The **process supervisor** starts one **camera worker** per camera connection. A camera with a
-  main stream and a substream has two workers. The process supervisor owns the network ports for
-  live view and passes each worker its sockets. It never reads video.
-- A **camera worker** owns everything that touches the bytes of its stream: the ingest session,
-  the ring, the live sessions of its viewers, and the muxer that turns frames into fragments for
-  the recorder. It runs in a sandbox: it cannot open or write files and cannot start processes,
-  and its memory is capped. It writes a recording into a pipe that it is given. The recorder
-  reads the pipe outside the worker and writes the files.
-- The **core services** run outside the workers: the camera registry, the recorder's files and
-  index, the storage manager, the event logic, playback, the API and the web interface. Whether
-  they share a process with the process supervisor is open question 6.
-- When a camera is changed or removed in the registry, its workers are stopped and started again
+- The **process supervisor** is the server's main process, the first process of its container. It
+  starts and watches one **camera worker** per camera, the **core services** process and the
+  detection modules. It owns the shared network port for WebRTC live view and passes each worker
+  its sockets. It never reads video.
+- A **camera worker** holds all connections of one camera: the main stream, the substream, the
+  talk-back channel and, for a Matter camera, its WebRTC session. It owns everything that touches
+  the bytes of that camera: the ingest sessions, the rings, the live sessions of its viewers, and
+  the muxer that turns frames into fragments for the recorder. One process stamps both streams of
+  a camera, so the ingest plan can put them on one timeline. The worker runs in a sandbox (see
+  "The sandbox"): it cannot open or write files and cannot start processes, and its memory is
+  capped.
+- The **core services** run in one process of their own: the camera registry, the recorder's
+  files and index, the storage manager, the event logic, playback, the API and the web interface.
+  They are the client of the process supervisor's control API on a Unix socket (see "The API").
+  They hand it the streams at start and on every change, and ask it for recordings and live
+  outputs. The process that holds every camera connection runs no SQLite, no storage and no
+  browser traffic.
+- **Media takes the shortest path.** A worker writes a recording or a live output into a pipe.
+  The other end of the pipe goes to the process that consumes it: the recorder, the feed of a
+  detection module, or the player's fallback stream, all in the core services. The process
+  supervisor hands the pipe over; it does not copy media. One exception is the shared WebRTC
+  port: it has one reader, the process supervisor's receive thread, which passes each datagram
+  that a viewer sends to the worker of its session. These are RTCP reports, connectivity checks
+  and talk-back audio. Video to viewers leaves the worker directly, and a WebRTC camera sends its
+  media to sockets of the worker's own.
+- When a camera is changed or removed in the registry, its worker is stopped and started again
   with the new settings. Nothing else in the server holds a camera's connections.
-- **Restart.** A panic ends the process it happens in. When a worker ends with an error or
-  crashes, the process supervisor logs it, reports it to health and starts the worker again after
-  a backoff that doubles from 0.5 s to 60 s. The backoff values are a constant in code, not a
-  setting.
+- **Restart.** A panic ends the process it happens in. When a worker, the core services or a
+  helper process ends with an error or crashes, the process supervisor logs it, reports it to
+  health and starts it again after a backoff that doubles from 0.5 s to 60 s. The backoff values
+  are a constant in code, not a setting. A crash of the core services leaves the camera
+  connections and their rings standing. The recordings they were reading end, and once the core
+  services are back, the recorder starts them again from what the rings hold.
 - **Watchdogs.** There are three. Inside a worker, the stream watchdog ends a connection that
   delivers nothing for longer than its limit, and the worker connects again. Ingest uses this for
   streams that stall without an error (see the ingest plan for the limits). Between the processes,
-  each worker sends its counters every second, and the process supervisor ends a worker that sends
-  nothing for 10 s. This also catches a worker whose runtime is blocked. The server has one main
-  process, the first process of its container. Every other process is started and watched by a
-  process of the server, with the rules above. The main process has no process above it, so it
-  runs a watchdog on a thread of its own, outside the async runtime. It reads progress counters
-  and ends the process when its runtime is blocked, so a hang becomes an exit. When the main
-  process exits, the container exits, and its restart policy starts the server again. A restart
-  policy reacts to the exit of the container's first process; it does not look at `/health`. On
-  Home Assistant OS the app watchdog polls `/health` as well. Where the core services have a
-  process of their own (open question 6), one of the two is the main process, and it starts and
-  watches the other.
-- **Demand.** A worker is started only when a consumer needs its stream. In the Preview the
-  recorder is the only consumer, so a camera with recording off holds no connection to the camera
-  at all. This keeps scarce camera connections free.
+  each worker sends its counters every second, and the core services send a heartbeat every
+  second on their control connection. The process supervisor ends a worker or the core services
+  when they send nothing for 10 s. This also catches a process whose runtime is blocked. The
+  process supervisor has no process above it, so it runs a watchdog on a thread of its own,
+  outside the async runtime. It reads progress counters and ends the process when its runtime is
+  blocked, so a hang becomes an exit. When the process supervisor exits, the container exits, and
+  its restart policy starts the server again. A restart policy reacts to the exit of the
+  container's first process; it does not look at `/health`. On Home Assistant OS the app watchdog
+  polls `/health` as well.
+- **Demand.** A connection inside a worker is opened only while a consumer needs that stream. The
+  worker itself runs while any stream of its camera has a consumer, and ends when the last one
+  leaves. In the Preview the recorder is the only consumer, so a camera with recording off has no
+  worker and holds no connection to the camera at all. This keeps scarce camera connections free.
 - **Helper processes.** Later parts run as separate processes: detection modules, and perhaps
-  a thumbnail helper (see the recorder plan). The server starts them, watches them and restarts
-  them with the same rules. A crash in a helper costs that helper's work, never a recording.
-- **Shutdown.** On a stop signal the server stops accepting API calls, ends every recording so
-  that open segment files are closed cleanly, stops the workers and exits. A hard kill is safe as
-  well: the recorder recovers open files at the next start.
+  a thumbnail helper (see the recorder plan). The process supervisor starts them, watches them and
+  restarts them with the same rules. A crash in a helper costs that helper's work, never a
+  recording.
+- **Memory.** Every process of the server turns transparent huge pages off for itself
+  (`prctl` with `PR_SET_THP_DISABLE`) where the kernel allows it. A worker does this before its
+  sandbox is applied, because its seccomp filter then allows `prctl` only for thread names. The
+  host's huge-page setting is not the server's to change, and with the host set to `always`,
+  huge pages held 540 MB of a two-camera process in Cairn ([memory](../lessons/memory.md)).
+- **Shutdown.** On a stop signal the process supervisor tells the core services to stop. They stop
+  accepting API calls and end every recording, so that open segment files are closed cleanly.
+  Then the process supervisor stops the workers and exits. A hard kill is safe as well: the
+  recorder recovers open files at the next start.
+
+### The sandbox
+
+Every worker gets each layer that the running kernel and container allow. rocko's code has
+these layers:
+
+| Layer | What it does | Needs from the kernel |
+|---|---|---|
+| No new privileges | The worker and anything it runs cannot gain privileges. | `prctl` with `PR_SET_NO_NEW_PRIVS` |
+| Resource limits | A cap on address space, at most 256 open files, no file that can grow, a lower scheduling priority that the worker cannot raise again, no core dump. The worker is not dumpable and ends with its parent. | `setrlimit`, `setpriority`, `prctl` |
+| Landlock file rules | The worker can open no file. | Landlock ABI 1 (Linux 5.13) |
+| Landlock network rules | The worker can open TCP connections only to its camera's ports and can bind none. | Landlock ABI 4 (Linux 6.7) |
+| seccomp filter | An allowlist of system calls: no `execve`, no other process's memory, sockets limited to TCP and UDP, and on the shared WebRTC socket only sending. | seccomp filters |
+
+A layer that the kernel or the container does not offer is left out, and the worker runs with
+the others. The server always starts. Each process logs its active layers at start, and health
+shows them per process (see "Health reporting"); a missing layer is a `warning` item with the
+reason. There is no setting for this.
+
+The process supervisor's own Landlock rules and seccomp filter are inherited by every process
+it starts and stay in force across `execve`. A child can only narrow them. So the process
+supervisor's profile must allow what the core services and the detection modules need, and each
+of them narrows it to its own work.
 
 ### What fails, and what recovers it
 
@@ -155,11 +201,11 @@ Assistant Supervisor.
 |---|---|---|
 | A camera drops off the network | Footage during the outage | Ingest reconnects with a growing back-off (ingest plan). |
 | A stream stalls without an error | Footage until the stall is noticed | The watchdog sees no progress; ingest tears the session down and reconnects (ingest plan). |
-| A camera worker crashes or hangs | That camera connection for a moment, with what its ring held | The process supervisor starts it again after a back-off; it ends a worker that sends nothing for 10 s. Other cameras are untouched. |
+| A camera worker crashes or hangs | That camera's streams for a moment, with what its rings held | The process supervisor starts it again after a back-off; it ends a worker that sends nothing for 10 s. Other cameras are untouched. |
 | A detection module crashes | Detections | The server restarts it with a back-off. Recording and the camera's own events carry on (detection plan). |
 | A detection module hangs | Detections | Its health reports a hung call or stops arriving, and the server kills and restarts it (detection plan). |
-| The server's main process hangs | Footage until the restart | Its watchdog thread ends it, so the hang becomes an exit of the container; the container's restart policy or the app watchdog starts the server again. |
-| The other top-level process crashes or hangs, where the core services have a process of their own (open question 6) | The work of that process, until it is back | The main process ends it when it sends nothing, and starts it again with a back-off, as it does a worker. |
+| The process supervisor hangs | Footage until the restart | Its watchdog thread ends it, so the hang becomes an exit of the container; the container's restart policy or the app watchdog starts the server again. |
+| The core services crash or hang | The API and the web interface until they are back. Running recordings end, and footage is lost for the part of the restart that the rings do not hold. | The process supervisor ends them when they send nothing for 10 s and starts them again with a back-off, as it does a worker. The camera connections and their rings stay up, and the recorder starts again from what the rings hold. |
 | A disk fills up | The oldest unprotected footage. New footage on that location, when nothing more can be deleted. | Emergency cleanup deletes the oldest unprotected footage. When only protected or open files are left, the recorder stops writing to that location and the rule for an unavailable primary applies. From the MVP, Home Assistant shows a repair (recorder plan, storage plan). |
 | A copy location goes offline | Nothing, unless retention on the primary deletes a file before it is copied. That copy is then missed. | Its copy queue waits until it is back. Health reports a missed copy (storage plan). |
 | Home Assistant restarts | Running recordings: nothing. Triggers that Home Assistant would have sent in that time, and the event clips they would have started. | The server does not depend on Home Assistant and keeps recording. The integration reconnects when Home Assistant is back. |
@@ -183,7 +229,7 @@ A camera record:
 | `recording.mode` | `off`, `events` or `continuous`. |
 | `recording.streams` | Which streams are recorded: `main`, or `main` and `sub`. |
 | `recording.pre_roll` | Seconds before an event to keep, within a maximum the ring sets (ingest plan). A Matter camera gets it as the pre-roll of its push transport. |
-| `enabled` | False stops the camera's workers without removing the camera. |
+| `enabled` | False stops the camera's worker without removing the camera. |
 | `external_ids` | Ids that other systems use for this camera, such as the Home Assistant device or entity id. Opaque to the server. |
 
 Rules:
@@ -276,14 +322,17 @@ pattern of the Matter Server, Z-Wave JS and Music Assistant.
 The Push AV upload endpoint for Matter cameras is a separate HTTPS listener with mutual TLS. It
 is owned by the Matter plan, not by this API.
 
-**The control API.** The code from rocko answers a control API of its own on a Unix socket in a
-private folder: streams, live sessions, recordings and signalling for cameras that speak WebRTC.
-A browser cannot reach it. Under open question 6 it is either the seam between the core services
-and the media processes, or the base that the API above grows from.
+**The control API.** The process supervisor answers rocko's control API on a Unix socket in a
+private folder: streams, live sessions, recordings, signalling for cameras that speak WebRTC, and
+metrics. The core services are its only client. It is internal to the server: it keeps rocko's
+message shape (`id` and `type`) and changes together with the server. It listens on that socket
+only, never on TCP, and a browser cannot reach it. For a recording or a live output it hands the
+read end of the worker's pipe to the core services (`SCM_RIGHTS`) and does not serve the bytes
+itself.
 
 **Schema as code.** The message types are Rust types with serde. A JSON Schema bundle is exported
-from them with `schemars`, as rocko's control API does, so the Python client and the frontend do
-not copy types by hand. TypeScript types for the frontend come from the bundle or from `ts-rs`
+from them with `schemars`, for the API above as rocko does for its control API, so the Python
+client and the frontend do not copy types by hand. TypeScript types for the frontend come from the bundle or from `ts-rs`
 (step 5 chooses). The export runs in CI and fails when the committed schema is out of date.
 
 **Who owns which commands.** This plan builds the framework and these commands:
@@ -320,7 +369,8 @@ never stores, credentials for Home Assistant.
 - The WebSocket accepts the token in the first message after server info (`auth/login` with a
   token or a user and password). Nothing else is accepted before that.
 - **The control socket.** The control API on the Unix socket accepts only a peer with an allowed
-  user id, and its folder is private to the server. It is never published outside the container.
+  user id, and its folder is private to the server. It is never published outside the container,
+  and the control API has no other listener.
 
 ### Health reporting
 
@@ -335,7 +385,17 @@ Assistant.
 - Per camera: connected or not, the last time a frame arrived, the measured bitrate, the number
   of restarts. Ingest and the recorder fill these in.
 - Per location: available, writable, free space, copy queue. The storage plan fills these in.
-- Server: version, uptime, and memory and CPU use of each process, the workers included.
+- Server: version, uptime, and memory and CPU use of each process: the process supervisor, the
+  core services, each worker and each detection module. Memory is the kernel's figure for the
+  process (resident and proportional set size from `/proc/<pid>/smaps_rollup`), as rocko's
+  process supervisor reads it, never a runtime's own count. Cairn's runtime counted a fifth of
+  what its process held ([memory](../lessons/memory.md)).
+- Per process: the sandbox layers it runs with (see "The sandbox"). A missing layer is a
+  `warning` item that names the layer and the reason.
+- The same numbers, with the per-stream counters, are rocko's metrics for Prometheus. The
+  process supervisor serves them on its control socket, where the core services read them. A
+  person who wants them in Prometheus reads them from the API with an API token, as every other
+  client does.
 - `/health` over HTTP answers 200 while the server's own loop runs, for the Home Assistant app
   watchdog. It does not fail because a camera is down; that is a health item, not a reason to
   restart the whole server.
@@ -356,12 +416,14 @@ Assistant.
 
 Settled by the project:
 
-1. **Rust, with a process per camera connection.** A process supervisor starts one sandboxed
-   worker process per camera connection; detection modules are separate processes as well.
-   Reason: one language for the engine, and a crash, a hang or a hostile stream costs one camera
-   connection, never the others. The code that reads a camera's stream has no access to files.
-   The price is memory per worker, about 15 MiB in rocko's load test.
-2. **Each camera connection in its own worker, with a watchdog for stalled streams and for silent
+1. **Rust, with a process per camera.** A process supervisor starts one sandboxed worker process
+   per camera, which holds all of that camera's connections; detection modules are separate
+   processes as well. Reason: one language for the engine, and a crash, a hang or a hostile
+   stream costs one camera, never the others. The code that reads a camera's stream has no access
+   to files. A process per stream would double the fixed memory of a camera on a small box for
+   no gain in isolation. The price is memory per worker: about 15 MiB in rocko's load test, where
+   a worker held one connection.
+2. **Each camera in its own worker, with a watchdog for stalled streams and for silent
    workers.** Reason: one camera that stalls or crashes must never stop recording on the others.
 3. **Standalone engine.** The server never calls Home Assistant and holds no credentials for
    it. Cameras, modes and storage arrive through its API. Reason: Home Assistant is one client;
@@ -385,6 +447,36 @@ Proposed in this plan (to confirm in review):
     fuzz targets and checks, under the Apache 2.0 option of rocko's licence. Reason: rocko has the
     process model, RTSP ingest, the ring and live view over WebRTC, tested against real browsers
     and fuzzed. Building them again would cost the project its first phases.
+12. **The core services run in a process of their own; the process supervisor is the main
+    process.** The core services are the client of the control API on a Unix socket. Reason: a
+    panic ends a process, and the process that holds every camera connection must not also run
+    SQLite, storage and browser traffic. A crash in the core services leaves the camera
+    connections and their rings standing. Starting and watching processes is the process
+    supervisor's job, so it is the one with no process above it.
+13. **Media takes the shortest path.** A consumer outside a worker reads the worker's pipe
+    directly; the process supervisor hands the pipe over and copies no media. The shared WebRTC
+    port is the one exception: the process supervisor's receive thread passes viewers' inbound
+    datagrams to their workers. Reason: a copy through the process supervisor costs memory and CPU
+    on a small box and puts media in the process that must stay up. One shared port is what
+    browsers and the container need: one port to publish, for every viewer.
+14. **The sandbox uses every layer the kernel offers and never stops the server from starting.**
+    A missing layer is reported in health and in the log at start. It is never a setting and never
+    a silent downgrade. Reason: the server must start on every supported box, including boards
+    whose kernel is older than the newest Landlock rules.
+15. **Every process opts out of transparent huge pages, and health reports memory from the
+    kernel's figures.** Reason: the host's huge-page setting can multiply what a process holds,
+    and a runtime's own counter can miss most of it ([memory](../lessons/memory.md)).
+16. **The public API keeps the message shape of "The API" above, built on the framework of rocko's
+    control API.** The control API keeps its own shape (`id` and `type`), because it is internal.
+    Reason: the public API is used by the Home Assistant integration and the web interface. Its
+    shape is the one of the Matter Server and Music Assistant, whose clients Home Assistant
+    developers already maintain, and `args` keeps a command's fields apart from the envelope. The
+    shape is a serde attribute, so both APIs use the same types, schema export and client
+    generator.
+17. **The control API listens on its Unix socket only.** rocko's TCP listener with mutual TLS and
+    its pairing code stay switched off, and its metrics stay. Reason: a second network surface and
+    a second way to sign in would sit next to the API's own authentication, for a case (the core
+    services on another machine) that the server does not have.
 
 ## Steps
 
@@ -398,14 +490,28 @@ Proposed in this plan (to confirm in review):
    through `ca-detect-contract`, so FFmpeg and inference runtimes are never linked into the
    server. Command line and environment variables for the data folder and the port. Start, and a
    graceful stop on SIGTERM and SIGINT.
-2. **[server] Process supervisor and watchdogs.** From rocko: a worker per camera connection, the
-   sandbox, restart with backoff, the end of a silent worker, and the stop order. This step adds
-   the same rules for helper processes, the watchdog thread outside the async runtime in the
-   server's main process, and, where open question 6 gives the core services a process of their
-   own, the start and the watch of the other top-level process. It measures memory and CPU per
-   worker on a Home Assistant Green and a Raspberry Pi, with and without pre-roll. Tests with
-   workers that fail, crash and hang, with a blocked runtime in the main process, and with a
-   crash and a hang of each top-level process.
+2. **[server] Process supervisor and watchdogs.** From rocko: the process supervisor, the worker,
+   the sandbox, restart with backoff, the end of a silent worker, and the stop order. This step
+   changes five things. First, a worker per camera: rocko's worker runs exactly one source
+   connection. Here it runs every connection of one camera, opens each only while its stream has
+   a consumer, and ends when no stream has one. Second, the core services: the process
+   supervisor starts them as a process of their own, watches their heartbeat and restarts them.
+   Third, the pipes: rocko's process supervisor keeps the read end of a recording's or a live
+   output's pipe and serves the bytes on its control socket, and it fills the LL-HLS window from a
+   pipe itself. Here it hands the read end to the core services, and the LL-HLS window, where the
+   live view plan uses one, lives in the core services. Fourth, the sandbox: rocko's `sandbox`
+   setting (`require` by default, `on`, `off`) is removed, and every process runs with each layer
+   the kernel offers, as rocko's `on` does. A worker that cannot lower its scheduling priority
+   starts and reports it, as for any other missing layer. The process supervisor's own profile
+   allows what the core services and the detection modules need, and each narrows it. Fifth,
+   every process turns transparent huge pages off for itself, a worker before its seccomp filter.
+   The step also adds the same rules for helper processes and the watchdog thread outside the
+   async runtime of the process supervisor. It measures memory and CPU of a worker with a main
+   stream and a substream, and of the core services, on a Home Assistant Green and a Raspberry
+   Pi, with and without pre-roll. It reads the figures after hours of running, not minutes after
+   start. Tests with workers that fail, crash and hang, with a blocked runtime in the process
+   supervisor, with a crash and a hang of the core services, with a kernel that lacks each
+   sandbox layer, and with a recording whose bytes never pass through the process supervisor.
 3. **[server] Data folder, config store and secrets.** `config.json` with schema version and
    migrations, `secrets.json` with mode 0600, atomic writes, refusal of a newer config.
 4. **[server] Camera registry.** The camera record, validation, credentials split from the
@@ -413,12 +519,19 @@ Proposed in this plan (to confirm in review):
 5. **[server] API framework.** WebSocket with server info, commands, results, errors and
    events; HTTP router on the same port; the commands of this plan for server, cameras and
    logs; schema export checked in CI. It builds on the framework of rocko's control API (typed
-   commands, one result per command, a bounded queue per client, the schema bundle), in the way
-   that open question 6 settles.
+   commands, one result per command, a bounded queue per client, the schema bundle), with the
+   message shape of decision 16. The core services reach the process supervisor as a client of
+   the control API. From rocko: the control API's TCP listener with mutual TLS, switched on by
+   `--control-listen`, `CA_CONTROL_LISTEN` or `control_listen` in its config file, and the pairing
+   command. This step removes that option and the pairing command, so the control API listens on
+   its Unix socket only (decision 17).
 6. **[server] Authentication.** Users, password hashing, API tokens, ingress trust, signed media
    links, and the first-start flow.
 7. **[server] Health reporting.** The health model and service, `health/get`,
-   `health_changed`, process numbers, and `/health` for the app watchdog.
+   `health_changed`, process numbers, and `/health` for the app watchdog. From rocko: the memory
+   of each process from the kernel's figures, the report of each process's sandbox layers, and
+   the metrics. This step turns them into health items and serves the metrics through the API,
+   behind its authentication.
 8. **[server] Logging.** Structured logs and redaction of secrets come with rocko's code. This
    step adds levels at run time and `logs/get`.
 9. **[documentation] API reference.** A page generated from the schema export, with an example
@@ -432,8 +545,8 @@ needs step 5. Steps 7 and 8 need only step 1 and can start at any time. Step 9 n
 
 The other plans can start their own work as soon as steps 1 and 2 are in: ingest and the
 ring need the process supervisor; the recorder and the storage manager need the config store and
-the API framework to expose their commands. Open question 6 has to be settled before step 5 and
-before the recorder's file writer.
+the API framework to expose their commands. The recorder's file writer runs in the core services
+and reads the pipes that step 2 hands over.
 
 ## Open questions
 
@@ -454,25 +567,6 @@ before the recorder's file writer.
 5. **One port or two?** The web interface and the API on one port is simplest. A separate port
    for media could help when the interface goes through ingress (see the recorder plan,
    question on how a player reaches the media).
-6. **Where do the core services run?** The registry, the recorder's files and index, the storage
-   manager, the event logic, the API and the web interface run outside the workers. Options:
-   (a) in the process supervisor. This gives the fewest processes and no hop between them, but
-   the process that starts every worker then also opens the storage locations, runs SQLite and
-   answers browsers, and a crash in that code ends every camera connection and its ring.
-   (b) in a process of their own, as the client of rocko's control API. The media processes stay
-   as they are, a crash in the core services leaves the camera connections and their rings
-   standing, and the recorder can catch up from the ring after a restart. The price is one more
-   process and an API between the two. One of the two is then the server's main process, and it
-   starts and watches the other. Proposal: (b), with the process supervisor as the main process,
-   because starting and watching processes is its job. What decides it: the memory of one more
-   process on a Home Assistant Green, and whether the recorder can read its pipes across that
-   boundary without a copy through the process supervisor. The answer also settles whether the
-   API of this plan reuses the message shape of rocko's control API (`id` and `type`, as in Home
-   Assistant's own WebSocket API) or keeps the shape shown above.
-7. **Which of rocko's extras stay?** Its control API can also listen on TCP with mutual TLS and a
-   pairing code, and it serves metrics for Prometheus. Proposal: keep the metrics; decide on the
-   TCP listener together with open question 6, because it only matters when the core services
-   run on another machine.
 
 ## Later, and what this must not block
 

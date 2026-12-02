@@ -108,11 +108,11 @@ link Go code.
 camera ──RTSP──▶ ingest ──▶ ring ──▶ muxer ──▶ recorder
                    │          │──▶ detection module (substream)
                    │          │──▶ first picture of a new WebRTC viewer
-                   │          └──▶ muxer ──▶ fMP4 over WebSocket per viewer
+                   │          └──▶ muxer ──▶ live fMP4 over HTTP per viewer
                    └──RTP──▶ WebRTC session per viewer
 ```
 
-The camera's worker holds the one connection to the camera (server foundation plan). Its ring
+The camera's worker holds the camera's connections, one per stream (server foundation plan). Its ring
 holds the last seconds of each stream as frames. A viewer over WebRTC gets the camera's RTP
 packets as they arrive. A new viewer starts from the newest group of pictures in the ring, so the
 first picture shows at once. The network ports for live view belong to the process supervisor,
@@ -124,13 +124,15 @@ which hands their traffic to the workers.
 - Video: the worker passes the camera's H.264 (RFC 6184) or H.265 (RFC 7798) RTP payloads on as
   they arrive. Only a new viewer's first group of pictures is packetized from frames in the ring.
   It never decodes or encodes video.
-- Audio: WebRTC audio is Opus. Opus passes as it is; AAC is converted to Opus for that viewer (see
-  the ladder). The ring keeps G.711 as the camera sends it (ingest plan); whether a viewer gets it
-  as it is or converted to Opus is open question 15.
+- Audio: Opus passes as it is. G.711 passes as the camera sends it, as PCMU or PCMA, which
+  every WebRTC endpoint must support (RFC 7874); the ring keeps it that way (ingest plan). AAC is
+  converted to Opus (see the ladder), once per stream and only while a viewer needs it: all
+  viewers of the stream share that one conversion.
 - A viewer that falls behind loses frames up to the next keyframe. It never slows down the ring or
   other viewers.
-- A keyframe request from the viewer (PLI) is answered from the ring's last keyframe, without
-  asking the camera.
+- A keyframe request from the viewer (PLI) is answered from the ring, which always holds the
+  current group of pictures (ingest plan), the way a new viewer starts. For a source that can be
+  asked for a keyframe, the worker asks it as well.
 - RTP timestamps towards a viewer keep rising when the camera reconnects, so a reconnect does
   not end the viewer's session.
 - The session description states the stream's real H.264 profile and level, taken from its
@@ -155,14 +157,17 @@ The Camera Assistant integration registers a `CameraWebRTCProvider` with domain 
   then asks the providers again, and go2rtc serves the camera until the app is back.
 - Cameras that were not handed to Camera Assistant stay with go2rtc.
 
-### fMP4 over a WebSocket, the fallback
+### Live fMP4 over HTTP, the fallback
 
 For codecs and audio that WebRTC cannot carry to a viewer, Camera Assistant's player plays the
 stream with Media Source Extensions (MSE):
 
-- The worker's muxer turns the ring's frames into an init segment and media fragments, and the
-  server sends them as binary WebSocket messages. Nothing is converted except where the ladder
-  says so.
+- The worker's muxer turns the ring's frames into an init segment and media fragments and
+  writes them into a pipe. The core services read the pipe (server foundation plan) and send
+  the bytes as the body of one HTTP response, in chunks, for as long as the viewer watches.
+  Nothing is converted except where the ladder says so.
+- The player fetches it on a signed media link, as it fetches recordings (recorder plan). A
+  reconnect is a new request.
 - Small fragments keep the delay low. Their size is an open question.
 - This path exists in Camera Assistant's own player only. Home Assistant's player uses WebRTC.
 
@@ -173,8 +178,11 @@ ladder when it cannot:
 
 1. **The native stream,** when the viewer reports that it can decode it.
 2. **Another native stream.** The substream, which many cameras send as H.264. It also serves
-   small tiles and slow mobile connections.
-3. **The same video with converted audio or another container.** AAC to Opus for WebRTC; G.711 converted for fMP4; WebRTC to fMP4 over a WebSocket when the codec is the problem. This costs
+   small tiles and slow mobile connections. The server moves a WebRTC viewer to the substream
+   when the viewer's receiver reports show packet loss that lasts, and back to the main stream
+   once the loss has stayed away for longer. There is no bandwidth estimation and no simulcast,
+   and nothing to set.
+3. **The same video with converted audio or another container.** AAC to Opus for WebRTC; G.711 converted for fMP4; WebRTC to live fMP4 over HTTP when the codec is the problem. This costs
    little and is always available.
 4. **Transcoded video,** for one viewer and only while they watch. This needs a hardware encoder
    and is not part of the MVP.
@@ -212,9 +220,12 @@ every stream.
 3. **In Home Assistant, Camera Assistant plugs into the existing WebRTC provider hook.** Reason:
    Home Assistant's own player, cards and remote access work unchanged, and Home Assistant needs
    no second live path.
-4. **fMP4 over a WebSocket is the fallback,** in Camera Assistant's own player. Reason: it carries
-   codecs and audio that WebRTC cannot, and the worker's muxer makes fMP4 for the recorder
-   already.
+4. **Live fMP4 over HTTP is the fallback,** in Camera Assistant's own player: one HTTP response
+   whose body runs as long as the viewer watches. Reason: fMP4 carries codecs and audio that
+   WebRTC cannot, and the worker's muxer makes fMP4 for the recorder already. A plain HTTP body
+   takes the same path and the same signed media links as the recordings, so whatever lets a
+   player reach recordings lets it reach the fallback. It needs no message framing of its own,
+   and TCP slows the sender for a slow reader. rocko's code serves live fMP4 this way.
 5. **Native first, transcoding last.** Video is never transcoded in the MVP. Reason: the boxes
    this runs on often have no usable hardware encoder, and the camera's own streams cover most
    viewers.
@@ -223,6 +234,15 @@ every stream.
 7. **go2rtc stays.** It is the default without Camera Assistant and the fallback for sources the
    server does not handle. Reason: it supports far more camera protocols than Camera Assistant
    will at first.
+8. **A viewer's keyframe request is answered from the ring, and the worker asks the source too
+   where it can.** Reason: the ring always holds the current group of pictures (ingest plan),
+   so a viewer on a lossy connection gets a picture back without waiting for the camera's next
+   keyframe, also from an RTSP camera, which cannot be asked.
+9. **No bandwidth estimation and no simulcast; lasting loss moves a viewer to the substream.**
+   Reason: the camera's own substream is the cheap second quality, and a rule on the viewer's
+   receiver reports needs no setting and no encoder.
+10. **G.711 goes to WebRTC viewers as the camera sends it.** Reason: WebRTC carries PCMU and PCMA,
+    so a conversion per viewer would cost CPU on a small box for nothing.
 
 ## Steps
 
@@ -238,16 +258,19 @@ every stream.
 3. **[server] WebRTC sessions per viewer.** From rocko: one session per viewer on `str0m`, the
    camera's H.264 and H.265 RTP passed on as it arrives, a new viewer started from the newest group
    of pictures or a still picture, Opus audio as it is and AAC converted to Opus, sessions closed
-   when the viewer leaves. This step adds what the plan asks beyond that: keyframe requests
-   answered from the ring (open question 10), RTP timestamps that keep rising across camera
+   when the viewer leaves. rocko's code answers a keyframe request only by asking the source,
+   and an RTSP camera cannot be asked. This step adds what the plan asks beyond that: keyframe
+   requests answered from the ring the way a join is, with the request still passed to a source
+   that can be asked (decision 8), RTP timestamps that keep rising across camera
    reconnects, the real H.264 profile and level in the session description, sessions closed when
    the camera stream ends. It checks each of these in Chrome, Firefox and Safari, on the LAN and
    through a TURN server.
 4. **[server] Live view commands in the API.** `live/offer`, `live/candidate` and `live/close`
    over the WebSocket API, with trickle ICE and the ICE servers given by the client. Errors with a
    code and a reason. rocko's control API has the same signalling (`webrtc/offer` with the ICE
-   servers, `webrtc/candidate`, `session/close`); this step offers it in Camera Assistant's API, in
-   the way open question 6 of the server foundation plan settles.
+   servers, `webrtc/candidate`, `session/close`); this step offers it in Camera Assistant's API,
+   which the core services serve as clients of the process supervisor's control API (server
+   foundation plan).
 5. **[hass-integration] WebRTC provider in Home Assistant.** A `CameraWebRTCProvider` in the
    integration and a matching call in the Python client library: supported for the stream sources
    of handed-over cameras, offers forwarded with the camera's ICE servers, candidates and close
@@ -260,18 +283,22 @@ every stream.
    Assistant Core supports.
 7. **[server] Pick the stream per viewer.** The viewer's decode capabilities come with the request;
    the server picks the native stream, or the substream, or the path with converted audio. rocko's
-   code has no switch between main stream and substream, so this step builds it.
-8. **[server] Audio conversion for live view.** AAC to Opus for WebRTC comes from rocko. G.711
-   follows open question 15. Only for the audio track, only while someone watches. This step
-   measures the cost per viewer on a Home Assistant Green and a Raspberry Pi.
-9. **[server] fMP4 over a WebSocket.** Init segment and fragments made from the ring as binary
-   messages, starting at a keyframe, for the player's fallback. rocko's code serves live fMP4 as a
-   chunked HTTP body (open question 11) and leaves G.711 and G.722 audio out of it. This step fits
-   it to the WebSocket, and it puts the converted audio track in for these cameras, with the same
-   conversion as for a recording (ingest plan, decision 3), whatever open question 15 decides for
-   WebRTC. A test plays the fallback of a G.711 camera with sound.
+   code has no switch between main stream and substream, and it reads none of a viewer's
+   receiver reports, so this step builds both: the switch, and the move to the substream on
+   lasting loss and back (decision 9). The loss and the times that trigger a move are starting
+   values that this step sets from a measurement on slow mobile connections.
+8. **[server] Audio conversion for live view.** AAC to Opus for WebRTC comes from rocko: one
+   conversion per stream, started for the first viewer that needs it and stopped when the last
+   one leaves. G.711 passes as it is (decision 10). This step measures the cost of the
+   conversion on a Home Assistant Green and a Raspberry Pi.
+9. **[server] Live fMP4 over HTTP.** Init segment and fragments made from the ring, starting at a
+   keyframe, as one chunked HTTP body for the player's fallback (decision 4). rocko's code serves
+   it this way from its control API, and leaves G.711 and G.722 audio out of it. This step serves
+   it from the core services, which read the worker's pipe, on a signed media link; and it puts
+   the converted audio track in for these cameras, with the same conversion as for a recording
+   (ingest plan, decision 3). A test plays the fallback of a G.711 camera with sound.
 10. **[frontend] The live player.** Live view in the player component of the web interface plan
-    (`packages/components`): it asks for WebRTC first and falls back to fMP4 over a WebSocket, sends the browser's decode capabilities, shows the stream it plays, and
+    (`packages/components`): it asks for WebRTC first and falls back to live fMP4 over HTTP, sends the browser's decode capabilities, shows the stream it plays, and
     reconnects after a drop.
 11. **[frontend] Matter cameras in the same player.** For a Matter camera, the player uses Home
     Assistant's camera WebRTC signalling for that entity, so the camera's own session shows in the
@@ -319,34 +346,6 @@ every stream.
 9. **Limits.** Is there a maximum number of viewers per camera on a Green? To be measured in step
    1. rocko's nightly load test runs four cameras with sixteen viewers on an x86-64 machine; there
    is no measurement on a Green.
-10. **How a viewer's keyframe request is answered.** The plan answers it from the ring's last
-    keyframe, without asking the camera. rocko's code passes it to the camera where the source can
-    ask for one; an RTSP camera cannot be asked, so its viewers wait for the next keyframe.
-    Options: answer from the ring, as planned; or keep rocko's behaviour. What decides it: how
-    long a viewer on a lossy connection waits for a picture with each, measured on cameras with a
-    long keyframe interval.
-11. **Live fMP4 over a WebSocket or as a chunked HTTP body.** Decision 4 names a WebSocket. rocko's
-    code serves live fMP4 as a chunked HTTP body. Options: a WebSocket, as planned; or the chunked
-    body. What decides it: which one works through ingress and Home Assistant's remote access, and
-    which one the player can reconnect more cleanly.
-12. **Bandwidth estimation.** rocko's code has none, and no simulcast. A viewer on a slow
-    connection drops frames up to the next keyframe. Options: rely on the substream (step 7); or
-    add bandwidth estimation that moves a viewer to the substream. What decides it: tests on slow
-    mobile connections.
-13. **Two-way audio in the MVP.** rocko's code has two-way audio through the ONVIF backchannel, one
-    talker per camera at a time. Options: switch it on in the MVP; or keep sessions receive-only
-    until later. What decides it: how many cameras offer a backchannel, and the work in the player
-    and in Home Assistant.
-14. **Live view through the server in the Preview.** rocko's code brings most of live view. Options:
-    keep live view in the MVP, as planned; or bring a first version into the Preview, through the
-    provider hook. What decides it: whether the measurements of step 1 and the provider
-    preference of step 6 are settled before the Preview, and what the Preview's other epics
-    leave room for.
-15. **G.711 to WebRTC viewers.** The ring keeps G.711 as the camera sends it, and the worker
-    converts it for a recording (ingest plan, open question 2). rocko's code sends PCMU, PCMA and
-    G.722 to WebRTC viewers as they are. Options: send G.711 as it is, which WebRTC can carry; or
-    convert it to Opus for each viewer. What decides it: the CPU cost on a Home Assistant Green,
-    and whether Home Assistant's player and the browsers play G.711 over WebRTC.
 
 ## Later, and what this must not block
 
@@ -355,15 +354,13 @@ every stream.
   the fallback. The session code of step 3 must not assume that its source is RTSP.
 - **Transcoded video on request,** for a viewer that cannot play any stream the camera offers. It
   needs a hardware encoder, such as Intel graphics. The ladder of step 7 has a place for it.
-- **Two-way audio.** rocko's code has it, through the camera's ONVIF backchannel. WebRTC sessions
-  are receive-only for the viewer in the MVP unless open question 13 brings it in; the session
-  code keeps its send track for when it is switched on.
+- **Two-way audio.** rocko's media layer has it, through the camera's ONVIF backchannel, one
+  talker per camera at a time. The feature in the player and in Home Assistant comes after the
+  MVP; until then sessions are receive-only for the viewer, and the session code keeps its send
+  track.
 - **The media gateway role in place of go2rtc,** also for recordings of other recording systems.
 - **WebRTC playback of recordings** (after the MVP), for clients that cannot reach the server
   directly. It has no plan yet; the session code of step 3 must not assume a live source.
 - **Scrolling back from live into recordings in the same player.** Recordings use HLS over the
   stored segments; the player must be able to switch between the two.
 - **Cloud cameras that only offer WebRTC** (Nest, Ring) as a source.
-- **G.711 straight to WebRTC.** WebRTC can carry G.711, so passing the camera's G.711 on without
-  a conversion is a possible saving. The ring keeps G.711 as the camera sends it, so open question
-  15 decides it.

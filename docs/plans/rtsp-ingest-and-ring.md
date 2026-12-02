@@ -94,8 +94,9 @@ and is not reused.
 
 ### Pieces
 
-Each stream of a camera that is opened (`main`, `sub`) has its own camera worker (server
-foundation plan). Everything in this plan that runs for one stream runs in that worker:
+Each camera has one camera worker (server foundation plan). It holds the connections of every
+stream of the camera that is opened (`main`, `sub`). Everything in this plan runs in that
+worker, once per opened stream:
 
 ```
 RTSP session ──► depacketizer ──► ring ──► muxer ──► pipe ──► recorder
@@ -143,9 +144,15 @@ appears or goes away.
 
 **Fragment.** `moof` + `mdat`, one track.
 
-- A video fragment always **starts with a keyframe** (an IDR frame for H.264, an IRAP frame for
+- A video fragment **starts with a keyframe** (an IDR frame for H.264, an IRAP frame for
   H.265) and runs to the frame before the next keyframe. So a fragment is one group of
-  pictures. Any fragment can be the first one a consumer gets.
+  pictures. Any fragment that starts with a keyframe can be the first one a consumer gets.
+- **The one exception: a group of pictures larger than the muxer's bound.** The muxer holds a
+  fragment in memory until it is complete. When the fragment reaches the muxer's memory bound
+  before the next keyframe, the muxer ends it there, and the next fragment continues the same
+  group of pictures. Such a fragment is marked as not starting with a keyframe (the sync flag of
+  its first sample, ISO/IEC 14496-12, `sample_is_non_sync_sample`). It never starts a segment
+  file or a playback.
 - The audio fragment of the same span holds the audio samples from the start of that video
   fragment to the start of the next one.
 - A video fragment and its audio fragment together are a **fragment pair**. The muxer, the
@@ -162,7 +169,7 @@ appears or goes away.
 
 **Fragment metadata.** Next to the bytes, the muxer reports to the recorder for each fragment
 pair: camera id, stream, init id, sequence number, wall-clock start, duration, byte size per
-track, and whether a gap came before it (a lost connection, a timestamp jump, or frames the
+track, whether the video fragment starts with a keyframe, and whether a gap came before it (a lost connection, a timestamp jump, or frames the
 recording dropped because it fell behind).
 
 **Gaps.** After a reconnect or a timestamp jump the muxer starts a new init id, even if
@@ -170,28 +177,39 @@ the codec settings are the same. A consumer then sees a new init segment and kno
 did not run on without a break.
 
 **Long groups of pictures.** Some cameras can be set to send a keyframe only every 10 seconds or more. A
-fragment is then that long. This costs memory, not correctness. A live viewer with low delay
+fragment is then that long, up to the muxer's memory bound (above). This costs memory, not
+correctness. A live viewer with low delay
 needs smaller pieces; that is for the live view plan (see "Later").
 
 ### Timing
 
 - The video timestamp comes from the RTP timestamp (90 kHz for video).
+- **Capture time.** Every frame carries a capture time on the server's monotonic clock and its
+  stream epoch. Where the camera sends RTCP sender reports, the worker maps each track's RTP
+  timestamps through them to one timeline for the whole camera: audio and video, and the main
+  stream and the substream. Both streams come from the same camera clock, so their offset is
+  exact even when the camera's wall clock is wrong. Without sender reports each track is mapped
+  by arrival time, no offset between the streams is applied, and stream health says so.
 - The wall clock is anchored at the server's clock when the first frame of a session arrives
-  and then runs on with the RTP timestamps. When the two clocks drift apart by more than a
+  and then runs on with the capture times. When the two clocks drift apart by more than a
   limit, the muxer re-anchors and marks a gap. The limit and the method are open question
   4; Moonfire's `design/time.md` is the reference to read first.
-- The camera's own clock is not trusted for the wall clock in the Preview.
-- Audio and video are aligned by their RTP timestamps through the RTCP sender reports where the
-  camera sends them, and by arrival time where it does not.
+- The camera's own wall clock is not trusted for the wall clock in the Preview.
 
 ### The ring
 
-One ring per opened stream (so a camera with main and sub stream has two), in that stream's
+One ring per opened stream (so a camera with main and sub stream has two), in the camera's
 worker.
 
 - It keeps compressed frames (access units) per track, each with its capture time, newest
   last. The video track keeps whole groups of pictures; the audio track follows the video.
-- **Size.** It keeps at least the configured pre-roll back to a keyframe: the oldest group of
+- **Always the current group of pictures.** While a stream is open, its ring always holds at
+  least the current group of pictures, from its last keyframe on. So a new viewer gets a first
+  picture at once, a recording starts at a keyframe without waiting, and a viewer's keyframe
+  request is answered from the ring. This costs one group of pictures of memory per open
+  stream.
+- **Size.** It is longer only by the camera's pre-roll. It keeps at least the configured
+  pre-roll back to a keyframe: the oldest group of
   pictures it keeps starts at or before "now minus pre-roll". So pre-roll always starts with a
   keyframe. A hard memory limit per ring guards against a camera with a very high bitrate or a
   very long group of pictures; when it is reached, the oldest group goes first, and health
@@ -213,22 +231,24 @@ worker.
 
 ### Session lifecycle, reconnects and stalls
 
-- The process supervisor starts a stream's worker, and with it the session, when a consumer
-  needs it (server foundation plan, "Demand"), and stops it a short time after the last
-  consumer leaves.
+- A stream's session runs in the camera's worker while a consumer needs the stream (server
+  foundation plan, "Demand"), and stops a short time after the last consumer leaves. The
+  process supervisor starts the worker when the first stream of the camera is needed.
 - **Connect**: OPTIONS, DESCRIBE, SETUP per track, PLAY, with digest or basic authentication.
   The session keeps itself alive within the timeout the camera gives (keepalive requests).
 - **Reconnect** after any error with a backoff that grows from one second to sixty seconds, with
   jitter, and resets after a stable minute. The exact values are constants in code.
 - **Stall detection** (the watchdog of the server foundation plan): a stream counts as stalled
-  when no frame has arrived for longer than a limit that follows the stream's own rhythm (for
-  example three times the measured keyframe interval, with a floor and a ceiling). A stalled
-  session is torn down and reconnected, even though the TCP connection is still open.
+  when no video frame has arrived for a fixed limit (5 seconds in rocko's code). A stalled
+  session is torn down and reconnected, even though the TCP connection is still open. A silent
+  audio track never ends a session whose video still flows: stream health reports the audio as
+  silent.
 - **Timestamp problems**: a timestamp that goes backwards or jumps far ahead starts a new init
   id (a gap) instead of passing on a broken timeline.
 - **Health**: per stream: state (`connecting`, `streaming`, `reconnecting`, `refused`), codec,
-  resolution, measured bitrate and frame rate, keyframe interval, last frame time, reconnects
-  in the last hour, and the last error in words a person understands ("wrong password", "the
+  resolution, measured bitrate and frame rate, keyframe interval, last frame time, silent audio,
+  whether its capture times come from sender reports, reconnects in the last hour, and the last
+  error in words a person understands ("wrong password", "the
   camera refused another connection").
 
 ### Cameras that allow only one or two connections
@@ -258,8 +278,9 @@ control is who else connects to the camera: in the Preview, Home Assistant's own
 `cameras/probe` (an API command of this plan) takes a stream address and credentials, opens
 the stream once and answers with what it found: codecs, resolution, frame rate, keyframe
 interval, audio, and warnings. Warnings include: H.265 on every stream (it does not play in
-every browser), no keyframe within a few seconds, G.711 audio (converted), a refused second
-connection. The web interface calls it when a camera is added, and the user sees the result
+every browser), no keyframe within a few seconds (only an IDR or IRAP picture counts; the
+warning asks the user to set a fixed keyframe interval in the camera), G.711 audio
+(converted), a refused second connection. The web interface calls it when a camera is added, and the user sees the result
 before saving. The probe opens its connection in a camera worker, like every connection to a
 camera.
 
@@ -269,8 +290,8 @@ The RTSP client and the fMP4 writer come from rocko. The audio encoder is open.
 
 - **RTSP client**: rocko's RTSP source on Retina's sans-I/O core, with depacketizing of its
   own. Points to check against real cameras: H.264 cameras that change SPS/PPS during a
-  stream, periodic intra refresh (rocko's code takes a frame with an SEI recovery point as a
-  keyframe), UDP, and `rtsps`. Fallback option for odd cameras: an FFmpeg process as a bridge
+  stream, periodic intra refresh (which this plan does not take as a keyframe, decision 12),
+  UDP, and `rtsps`. Fallback option for odd cameras: an FFmpeg process as a bridge
   (as Cairn does by default).
 - **fMP4 writing**: rocko's muxer (`ca-mux`, on the `mp4-atom` crate), changed where it differs
   from the fragment format above (steps 4 and 5).
@@ -294,8 +315,13 @@ Settled by the project:
 
 Proposed in this plan (to confirm in review):
 
-4. **A fragment starts with a keyframe and spans one group of pictures.** Reason: every
-   fragment can start a recording or playback, and a cut always falls on a keyframe.
+4. **A fragment starts with a keyframe and spans one group of pictures, except where a group
+   of pictures outgrows the muxer's memory bound.** There the muxer ends the fragment at the
+   bound, and the next one continues the group of pictures, marked as not starting with a
+   keyframe; it never starts a segment file or a playback. Reason: a fragment that starts with
+   a keyframe can start a recording or playback, and a cut falls on a keyframe. A camera that
+   sends a very long group of pictures, or no further keyframe, keeps its footage, and the
+   muxer's memory stays bounded.
 5. **One track per fragment, with audio cut at the same moments as video.** Reason: this is a
    CMAF track, Matter cameras upload the same way so their segments are stored as they arrive,
    and aligned cuts keep both tracks in step for recording and playback. The price is a merge
@@ -309,6 +335,25 @@ Proposed in this plan (to confirm in review):
 9. **RTP over TCP by default.** Reason: no packet loss and no reordering on a busy Wi-Fi
    network. Over UDP, rocko's RTSP source has no reorder buffer and drops a packet that
    arrives after a later one.
+10. **The ring always holds the current group of pictures of an open stream,** and more only by
+    the camera's pre-roll. Reason: a viewer gets a first picture at once, a recording starts at
+    a keyframe without waiting, and a viewer's keyframe request is answered from the ring. The
+    cost is one group of pictures of memory per open stream.
+11. **Fixed stall limits, for video only.** A stream without a video frame for a fixed limit is
+    reconnected; a silent audio track is reported, and never ends a session whose video flows.
+    Reason: a fixed limit is simpler, and a camera whose video frames come further apart than
+    the limit has not been shown to exist. Silent audio says nothing about whether the video
+    still arrives, and ending the session for it would cost video.
+12. **Only an IDR or IRAP picture is a keyframe.** A picture with an SEI recovery point is not a
+    place to cut, to start pre-roll or to start a viewer. The probe warns about a camera that
+    sends no keyframe within a few seconds. Reason: a recording that starts at a recovery point
+    shows a broken picture until the refresh is complete, and most cameras can be set to a fixed
+    keyframe interval.
+13. **RTSP is the ingest that this plan promises.** rocko's HLS and MPEG-TS sources (`ca-http`)
+    stay in the code, chosen by the `http` or `https` scheme of a stream address, but no plan
+    promises them. Reason: they cost nothing at run time and weaken no sandbox: a worker that
+    runs one may connect only to the port of the stream address, as for an RTSP camera, and the
+    source follows only addresses of the same origin.
 
 ## Steps
 
@@ -329,21 +374,25 @@ Proposed in this plan (to confirm in review):
    worker. This step hands the stream address and credentials from the registry to the
    worker, and checks that credentials never reach a log line. rocko's source takes the first
    video stream and the first audio stream of the SDP; this step tests on real cameras that
-   these are the streams to record.
+   these are the streams to record. rocko's depacketizer (`ca-codec`) also marks a frame with
+   an SEI recovery point as a keyframe; this step marks only IDR and IRAP pictures (decision
+   12), so the ring, the muxer and live view all start at the same pictures. rocko's clock
+   mapping reads the sender reports per connection; this step shares it between the
+   connections of one camera, so the main stream and the substream are on one timeline
+   ("Timing"). Tests with a picture that is not an IDR and has a recovery frame count above
+   zero, and with two streams whose sender reports share one camera clock.
 4. **[server] H.264 and H.265 to fMP4.** From rocko: the muxer (`ca-mux`) with parameter sets
    in `avcC` and `hvcC`, keyframe detection, `mfhd`, `tfdt` and composition offsets, on frames
    from the ring. This step brings it to the fragment format above: a fragment is cut at
    keyframes, where rocko's muxer also cuts every second by default (decision 4); `prft` with
    the wall clock (decision 6); and a new init id with a new init segment at a gap or a change
    of parameter sets (decision 7), where rocko's muxer puts a gap as a hole in one timeline and
-   ends the recording at a codec change. Two points need care. rocko's keyframe detection also
-   takes a frame with an SEI recovery point as a keyframe, whatever its recovery frame count;
-   this step cuts a fragment and starts pre-roll only at an IDR or IRAP picture (open question
-   10). rocko's muxer also ends a fragment that reaches its memory bound, because the frames of
-   an unfinished fragment are outside the limits of the ring and the queue; that bound stays
-   (open question 11). Tests that feed the sample streams and check the boxes, a test with a
-   picture that is not an IDR and has a recovery frame count above zero, and a test with a
-   stream that sends no further keyframe.
+   ends the recording at a codec change. rocko's muxer also ends a fragment that reaches its
+   memory bound (the recording's queue bound, 8 MiB by default), because the frames of an
+   unfinished fragment are outside the limits of the ring and the queue; that bound stays, and
+   the fragment after it is marked as not starting with a keyframe, in its sample flags and in
+   the fragment metadata (decision 4). Tests that feed the sample streams and check the boxes,
+   and a test with a stream that sends no further keyframe.
 5. **[server] Audio into fMP4.** AAC and Opus as their own track, cut at the same moments as
    the video into fragment pairs. rocko's muxer writes video and audio into one `moof` with one
    init segment for both; this step writes one track per init segment and per fragment
@@ -355,16 +404,19 @@ Proposed in this plan (to confirm in review):
 7. **[server] The ring.** From rocko: a ring per track with whole groups of pictures, audio
    that follows the video, a bound by time and by bytes, shared frames, a join at a point in
    the ring without a gap, and a recording queue that drops to the next keyframe and reports a
-   gap. This step adds `subscribe(start)` with `Now` and `Back(duration)`, the size rule from
-   the camera's pre-roll, the health report when the memory limit drops a group of pictures,
-   and when the ring is kept (open question 7). Unit tests with fake frames, including slow and
-   fast consumers.
+   gap. rocko's code always keeps the newest group of pictures of a video track in a cache of
+   its own, which a new viewer starts from, and keeps its ring only while a pre-record window is
+   set. This step adds `subscribe(start)` with `Now` and `Back(duration)`, the size rule from
+   the camera's pre-roll on top of the current group of pictures (decision 10), and the health
+   report when the memory limit drops a group of pictures. Unit tests with fake frames,
+   including slow and fast consumers.
 8. **[server] Reconnects and stall detection.** From rocko: reconnect with a backoff from 1 s
    to 60 s with jitter, reset after a minute of streaming; a stall watchdog; a new epoch on a
-   timestamp jump or a reconnect; and the start and stop of a worker on demand. This step
-   brings in the stall rule of this plan: rocko's limits are fixed (no video for 5 s, no audio
-   for 10 s; open question 9). Gaps become new init ids in
-   the muxer (step 4). Tests with rocko's simulated camera, which stalls, closes and jumps.
+   timestamp jump or a reconnect; and the start and stop of a worker on demand. rocko's
+   watchdog also ends the connection after 10 s without audio, while video still flows; this
+   step reports silent audio in stream health instead (decision 11). Gaps become new init ids
+   in the muxer (step 4). Tests with rocko's simulated camera, which stalls, closes and jumps,
+   and a test with a stream whose audio goes silent while its video flows.
 9. **[server] Stream health.** The health items per stream and the `stream_status` event, so
    the web interface and Home Assistant can show them. They build on the numbers per stream
    that rocko's code reports.
@@ -405,9 +457,8 @@ fragments from the sample streams.
    ring's memory. Proposal: a maximum of some tens of seconds, a default of a few seconds, and a
    ring sized from the camera's own setting plus one group of pictures. rocko's code allows a
    window of at most 300 s by default.
-4. **Wall clock and drift.** How far may the server's clock and the RTP clock drift apart
-   before a re-anchor? Do we use RTCP sender reports when the camera's clock is set by NTP?
-   Read Moonfire's `design/time.md` and decide.
+4. **Wall clock and drift.** How far may the server's clock and a stream's capture times drift
+   apart before a re-anchor? Read Moonfire's `design/time.md` and decide.
 5. **A restream for go2rtc before the MVP?** Camera Assistant could offer an RTSP stream from
    the ring so Home Assistant's live view stops taking its own connection. That needs an RTSP
    server in Rust, which Retina does not have. Proposal: not in the Preview; the MVP replaces
@@ -415,46 +466,10 @@ fragments from the sample streams.
 6. **Which substream setting by default?** Recording only the main stream in the Preview keeps
    connections free. Recording the substream as well makes thumbnails cheaper and helps
    playback on weak devices later. Proposal: main only by default; substream on request.
-7. **Is the ring always kept, or only while a pre-roll is set?** rocko's code keeps it only
-   while a pre-record window is set on the stream. Options: (a) only while the camera's
-   pre-roll is above zero, which costs no memory for a camera without pre-roll; (b) always,
-   which lets `record_clip` and a new consumer start in the past on every camera. What decides
-   it: the memory per worker on a Home Assistant Green (server foundation plan, step 2), and
-   whether a pre-roll of zero is a setting the web interface offers.
-8. **Do the HLS and MPEG-TS sources stay?** rocko's code also reads HLS (MPEG-TS and fMP4
-   segments) and raw MPEG-TS over HTTP (`ca-http`). Options: keep them as further ingest for
-   cameras and bridges that offer only these, or leave them out to keep the server and its
-   tests smaller. What decides it: whether cameras or tools that users have offer these and no
-   RTSP, and what the crate costs in binary size and upkeep.
-9. **Fixed stall limits, or limits that follow the stream?** rocko's watchdog ends a
-   connection after 5 s without video or 10 s without audio. This plan wants a limit that
-   follows the stream's rhythm (a multiple of the keyframe interval, with a floor and a
-   ceiling). Fixed limits are simpler; a limit that follows the stream matters only for a
-   camera that sends frames less often than the fixed limit. What
-   decides it: whether such cameras show up among those tested in step 2.
-10. **Cameras that refresh the picture without keyframes.** Some H.264 cameras send no IDR
-    picture after the first one and refresh the picture in parts, marked with an SEI recovery
-    point. A recording that starts at such a point shows a broken picture until the refresh is
-    complete. Options: (a) only an IDR or IRAP picture is a place to cut; the probe warns for a
-    camera that sends none within a few seconds, and the user sets a fixed keyframe interval in
-    the camera; (b) a recovery point is a place to cut as well, and the file says how many
-    frames the picture needs to recover (the `roll` sample group of ISO/IEC 14496-12).
-    Proposal: (a). What decides it: how many of the cameras tested in step 2 offer no fixed
-    keyframe interval.
-11. **A group of pictures larger than the muxer's bound.** The muxer holds a fragment in memory
-    until it is complete, and a camera can send a very long group of pictures, or no further
-    keyframe at all. rocko's muxer ends a fragment at the recording's memory bound (8 MiB by
-    default) and starts the next fragment at a frame that is not a keyframe. Options: (a) keep
-    that: the fragment after the bound continues the group of pictures, is marked as not
-    starting with a keyframe, and never starts a segment file or playback; (b) drop the
-    unfinished group of pictures, report a gap and go on at the next keyframe. (a) keeps the
-    footage and is an exception to decision 4; (b) keeps decision 4 and loses footage. What
-    decides it: how often the cameras tested in step 2 exceed the bound, and what a fragment
-    without a keyframe costs in the recorder and the player.
 
 ## Later, and what this must not block
 
-- **Live view (MVP).** WebRTC for RTSP cameras, and fMP4 over a WebSocket. rocko's code serves
+- **Live view (MVP).** WebRTC for RTSP cameras, and live fMP4 over HTTP. rocko's code serves
   WebRTC from the camera worker: a viewer gets the camera's RTP packets as they arrive and
   starts from the newest group of pictures, and AAC is converted to Opus. The live view plan
   fits it to Camera Assistant.
@@ -464,3 +479,9 @@ fragments from the sample streams.
   put frames into the same ring.
 - **Cameras that only offer WebRTC.** A WebRTC peer as another ingest.
 - **ONVIF discovery and two-way audio.** Not part of ingest in the Preview.
+- **Recovery points as places to cut,** when tested cameras need it: some H.264 cameras send no
+  IDR picture after the first one and refresh the picture in parts, marked with an SEI recovery
+  point. A recovery point would then start a fragment as well, and the file would say how many
+  frames the picture needs to recover (the `roll` sample group of ISO/IEC 14496-12). Decision 12
+  keeps the keyframe flag in one place, the depacketizer, so this is a change there and in the
+  muxer.

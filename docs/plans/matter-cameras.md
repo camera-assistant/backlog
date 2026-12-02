@@ -98,12 +98,13 @@ Control runs from Camera Assistant through the Matter Server to the camera. Vide
 **2. Upload endpoint (`ingest::push_av`).**
 
 - An HTTPS server on its own port, separate from the API port, so its TLS settings (client certificates required) never mix with the API's.
-- It hands segments to the recorder, which writes files, so it runs outside the camera workers. Where exactly follows open question 6 of the [server foundation plan](server-foundation.md). The segments are input from a camera all the same; whether they are checked in a sandbox is open question 12.
+- TLS ends in the core services, which hold the server's key and know the camera from its client certificate ([server foundation plan](server-foundation.md)). The bytes of an upload are not parsed there: they go through a pipe to the camera's worker, as every byte from a camera is parsed only in that camera's worker. The worker checks the segments and hands them to the recorder through its pipe, as it does for any other source.
+- The process supervisor starts the camera's worker when an upload begins, and ends it when the camera has been idle for a short time. A camera that uploads only on events costs no worker memory in between. A camera that records continuously keeps its worker, as an RTSP camera does.
 - HTTP/2 and HTTP/1.1. The SDK camera uses HTTP/2; whether real cameras also use HTTP/1.1 is for the spike.
 - Mutual TLS: a client certificate signed by the app's root is required. The fingerprint maps to a camera. An unknown certificate is refused at the TLS layer.
 - The URL given to a camera is `https://<host>:<port>/push/<camera id>/`. The path must end with `/`. The camera id in the path must match the camera of the certificate; a mismatch is refused with 403.
 - Accepted: `PUT` of `.init`, `.m4s`, `.mpd` and `.m3u8` under `session_<N>/` and `session_<N>/<track>/`, following the path layout above. Anything else gets 404 or 405. A size limit per request protects the disk.
-- Each init segment and media segment is handed to the recorder as it arrives (`intake_init`, `intake_segment` in the recorder plan). The recorder owns the files, the index and retention; this component only checks and hands over.
+- Each init segment and media segment is handed to the recorder as it arrives, once the worker has checked it (`intake_init`, `intake_segment` in the recorder plan). The recorder owns the files, the index and retention; this component only receives, checks and hands over.
 - The stored segments are CMAF already, so playback can serve them as HLS without any conversion.
 
 **3. Session tracking (`ingest::push_av::session`).**
@@ -156,8 +157,8 @@ Pre-roll is the camera's one per-camera setting (`recording.pre_roll`, server fo
 **8. WebRTC fallback, for cameras without Push AV (MVP).**
 
 - Camera Assistant holds a WebRTC session to the camera through `camera_start_stream` with the usage for recording and `allow_eviction: false`.
-- It uses a receive-only WebRTC peer, rocko's WebRTC source, on the WebRTC library chosen in the live view plan. The session runs in a camera worker, as an RTSP connection does. The worker puts the camera's frames into the ring, and its muxer turns them into fMP4 fragments for the recorder.
-- rocko makes the offer. How the offer, the answer and the candidates pass through the Matter Server is open question 11.
+- It uses a receive-only WebRTC peer, rocko's WebRTC source, on the WebRTC library chosen in the live view plan. The session runs in the camera's worker, as an RTSP connection does. The worker puts the camera's frames into the ring, and its muxer turns them into fMP4 fragments for the recorder.
+- Camera Assistant makes the offer, as rocko's WebRTC source does. Matter allows it: the controller sends its offer to the camera with `ProvideOffer` (WebRTC Transport Provider cluster, 0x0553), and the camera answers through the controller's WebRTC Transport Requestor cluster (0x0554) with `Answer` and `ICECandidates` (data model). The Matter Server relays the offer, the answer and the candidates between Camera Assistant and the camera (see "What the Matter Server must gain").
 - A non-browser peer can offer a higher H.264 level than a browser and so get 1080p or more.
 - It costs an encoder slot all the time, so it is only used for a camera without Push AV, and only in the continuous or events mode the user picks.
 
@@ -170,6 +171,7 @@ The Matter Server has no Push AV support today. Camera Assistant needs:
 3. **Protection of recording streams.** A stream that a push transport uses must not be freed for a live view. Today the server can free another controller's idle streams. A stream allocated by a client through `device_command` may look like such a stream.
 4. **Events**: Push AV, Zone Management and doorbell events reach Camera Assistant through `node_event`. This exists; the Push AV events must be decoded.
 5. **Clock**: the server keeps the camera's time set before TLS setup and after a camera restart, as it does for TURN today.
+6. **Signalling for the WebRTC fallback (MVP)**: a way to start a recording session with an offer from its client (`ProvideOffer`), and to pass the camera's answer and ICE candidates back to that client. Whether `camera_start_stream` can take this shape, or needs a new command, is agreed together with the Push AV commands.
 
 This work lands in [matter-js/matterjs-server](https://github.com/matter-js/matterjs-server) as pull requests there. The interface is agreed with its maintainers first, in an issue in that repository.
 
@@ -213,12 +215,14 @@ PushSession {
 5. **The camera is known by its client certificate.** The URL cannot carry a token, and the spec requires mutual TLS.
 6. **A spike with real cameras comes first.** Three points are unproven, and they decide the design of the endpoint (see the open questions).
 7. **The changes to the Matter Server are made there, in the open,** with an agreed interface before the code.
+8. **Uploaded bytes are parsed only in the camera's worker.** TLS ends in the core services; the bytes go through a pipe to the camera's worker, which checks the segments and hands them to the recorder. The process supervisor starts the worker when an upload begins and ends it when the camera is idle. Reason: a camera's bytes are parsed in a sandbox for every source, so a camera that sends broken or hostile segments costs its own recording, never the recordings of the other cameras or the API. A camera that uploads only on events costs no memory between uploads. The same worker holds the camera's WebRTC session, and later puts a near-live feed from Push AV into the ring.
+9. **Camera Assistant makes the WebRTC offer for the fallback, and the Matter Server relays it.** Reason: Matter lets a controller provide the offer (`ProvideOffer`), and rocko's WebRTC source makes the offer already.
 
 ## Steps
 
 1. **[matter] Spike: Push AV from real cameras to a local endpoint.** Run the SDK's reference ingest server, or a small prototype, on the local network. Set up Push AV on as many certified cameras as can be found, through a Matter controller that can send the cluster commands (the SDK's camera controller or the Matter Server's `device_command`). Answer, per camera: is Push AV there at all; is an IP address accepted as host; is the host name checked against the certificate; how is the clock set; which triggers, segment durations and pre-roll values are accepted; HTTP/2 or HTTP/1.1; can a command transport live next to a motion or continuous one; how events and uploads line up in time. Write the results in `docs/research/matter-push-av-spike.md` in the backlog.
 2. **[server] Certificate authority.** Root key and certificate on first start, server certificate with the right names, signing of a camera's request, the fingerprint record, server certificate renewal. Unit tests with requests made by `openssl` and by the SDK's tools.
-3. **[server] Upload endpoint.** HTTPS with mutual TLS on its own port, HTTP/2 and HTTP/1.1, the path layout, PUT only, the camera check, size limits, hand-over to the recorder. Tests with a client that uses a signed client certificate, and with requests the SDK server's validation would refuse.
+3. **[server] Upload endpoint.** HTTPS with mutual TLS on its own port in the core services, HTTP/2 and HTTP/1.1, the path layout, PUT only, the camera check, size limits. The bytes go through a pipe to the camera's worker, which the process supervisor starts when an upload begins and ends when the camera is idle; the worker checks the segments and hands them to the recorder (decision 8). Tests with a client that uses a signed client certificate, with requests the SDK server's validation would refuse, with broken segments that the worker refuses, and with a camera that uploads again after its worker has ended.
 4. **[server] Upload sessions become recordings.** Start and end of a session from manifests, events and timeouts. Tracks and codecs read from the init segments. A motion or command session opens and closes one event in the recorder; a continuous session is footage without an event. Segment files closed at the end.
 5. **[matter] Matter Server: TLS cluster commands.** Agree the interface in an issue in matter-js/matterjs-server, then build it there: root certificate, signing request, client certificate, TLS endpoints.
 6. **[matter] Matter Server: Push AV commands and protected recording streams.** Allocate, modify, deallocate, set status, trigger, find. The server picks the streams and does not free them for live view. Push AV events are decoded in `node_event`.
@@ -227,7 +231,7 @@ PushSession {
 9. **[server] Recording modes and triggers.** The mapping table of component 6. A clip on request through `ManuallyTriggerTransport`. Defaults from the spike.
 10. **[server] Follow the camera's events.** Zone, Push AV and doorbell events into the event logic and the index.
 11. **[server] End-to-end test with the SDK's Linux camera.** Build the SDK camera app in a container, set it up through a Matter Server, and check that a clip lands in the index. Run it in CI if the build time allows, otherwise on demand.
-12. **[server] WebRTC fallback for cameras without Push AV (MVP).** Hold a recording session through `camera_start_stream`, into the ring and the recorder. From rocko: the WebRTC source, which makes the offer, puts the camera's frames into the ring and records from them. This step relays its signalling through the Matter Server (open question 11), checks that host candidates are enough on a home network, and tests it on real Matter cameras.
+12. **[server] WebRTC fallback for cameras without Push AV (MVP).** Hold a recording session through `camera_start_stream`, into the ring and the recorder. From rocko: the WebRTC source, which makes the offer, puts the camera's frames into the ring and records from them. This step relays its signalling through the Matter Server (decision 9, and the sixth item of "What the Matter Server must gain"), checks that host candidates are enough on a home network, and tests it on real Matter cameras.
 13. **[documentation] Docs: recording a Matter camera.** What a household needs, which cameras were tested and what works on each, what to do when a camera has no Push AV.
 
 ## Order
@@ -237,7 +241,7 @@ PushSession {
 - Steps 5 and 6 run in the Matter Server's repository and can start once the interface is agreed. Step 8 needs them, or `device_command` if the spike shows it is enough for a first version.
 - Step 7 can start at once. Steps 8, 9 and 10 need step 7.
 - Step 11 needs steps 3 to 9.
-- Step 12 builds the receiving WebRTC peer from rocko's WebRTC source, on the library chosen in step 1 of the live view plan, and needs the ring and step 7. It belongs to the MVP.
+- Step 12 builds the receiving WebRTC peer from rocko's WebRTC source, on the library chosen in step 1 of the live view plan, and needs the ring, step 7 and the Matter Server's signalling for it. It belongs to the MVP.
 - Step 13 comes last and is updated with every camera tested.
 
 ## Open questions
@@ -252,8 +256,6 @@ PushSession {
 8. **Certificate lifetimes.** How long are client and server certificates valid, and how does the app renew a camera's client certificate without a gap in recording?
 9. **Several Camera Assistant installations, or another recorder on the same camera.** Push AV transports are per fabric. Two recorders on one fabric would both need streams from the camera. Out of scope for the preview, but the setup should detect a transport it did not create.
 10. **Pre-roll limits.** The data model has no fixed maximum for `MaxPreRollLen`. A value that conflicts with the key-frame interval is refused, and the camera's buffer size is `MaxContentBufferSize`. How to turn these into the clamp for the per-camera setting is not clear from the research; the spike measures what cameras accept.
-11. **Signalling for the WebRTC fallback.** rocko's WebRTC source makes the offer and leaves the signalling to the client of its control API. Whether the Matter Server's `camera_start_stream` takes an offer from its client and passes the camera's answer and candidates back is not verified. Options: the Matter Server relays an offer made by Camera Assistant; or the camera makes the offer, and the WebRTC source learns to answer one. What decides it: the Matter Server's camera API, agreed with its maintainers together with the Push AV commands.
-12. **Uploaded segments and the sandbox.** A camera worker reads a camera's stream in a sandbox without access to files. The upload endpoint reads segments from a camera outside the workers, because it hands them to the recorder. Mutual TLS limits who can upload: only a camera with a certificate that the app signed. Options: (a) the endpoint and the recorder check uploaded segments in the core services, with size limits and a parser that is fuzzed; (b) a sandboxed process per uploading camera takes the bytes of the upload, checks the segments and passes them on through a pipe, as a camera worker does for a recording. What decides it: the memory of one more process per Matter camera on a Home Assistant Green, and whether TLS can end outside the sandbox while the check of the segments runs inside it.
 
 ## Later, and what this must not block
 

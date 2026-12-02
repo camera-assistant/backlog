@@ -66,8 +66,8 @@ Apache 2.0). Its detection engine is donated to this project and is the starting
   - Budgets come from measured runs, not from arithmetic on a latency.
   - No silent fallback to a slow path: a named backend works or reports why it does not.
   - Two capability tiers: presence (no tracker) and tracking.
-  - Score-fidelity checks of quantised models on the target accelerator. Two quantisation defects
-    passed every CPU check and only showed on the NPU itself.
+  - Score-fidelity checks of quantised models on the target accelerator. One quantisation defect
+    in Cairn's notes passed every CPU check and only showed on the NPU itself.
 - Measured on a QCS6490-class NPU: 8.5 to 17 ms per pass for YOLOX tiny to small
   (the evidence files in cairn-nvr's `docs/evidence/`).
 
@@ -89,24 +89,26 @@ Apache 2.0). Its detection engine is donated to this project and is the starting
 ### Detection modules
 
 A detection module is a separate process, one per kind of hardware. It serves every camera that
-the server gives it.
+the server gives it. The process supervisor starts and watches it. The core services send it the
+access units and read its detections.
 
 A module is a library first: a `Board` value, which holds everything that differs per hardware
 family, plus the shared module host, which runs the chain around it (see "Inside a module"). A
-small binary hosts that library as a separate process. The server reaches detection only through
-one trait, `Detector` (see "The server's side"), so other ways to host a module stay possible
-(open question 12).
+small binary hosts that library as a separate process. The core services reach detection only
+through one trait, `Detector` (see "The server's side"). A module is always a process of its
+own, never linked into the server (decision 1).
 
-- **In:** the compressed substream of a camera, as access units with timestamps, plus the codec
-  parameters.
-- **Out:** detections (label, score, box, timestamp), motion results and statistics.
+- **In:** the compressed substream of a camera, as access units with their stream epoch and
+  capture time, plus the codec parameters.
+- **Out:** detections (label, score, box, capture time), motion results and statistics.
 - **Inside the module:** decoding, scaling, the motion check and inference. They share memory
   there without copies. The server never decodes video.
 
 Why a separate process:
 
 - A vendor's closed library never loads into the server.
-- A driver crash cannot stop a recording. It costs detections, and the server restarts the module.
+- A driver crash cannot stop a recording. It costs detections, and the process supervisor
+  restarts the module.
 - A module can be built, tested, released and owned by the people who have the hardware.
 - The input is compressed video, so little data crosses the process boundary. No shared memory
   is needed.
@@ -121,11 +123,16 @@ The module host runs one chain per stream:
 1. **Wait for a keyframe.** Access units before the first keyframe are dropped.
 2. **Decode every access unit,** also the ones that are not analysed, because a decoder needs its
    reference frames.
-3. **Sample gate.** By wall clock, it admits frames at the rate that `set_mode` gives.
-4. **Scale** an admitted frame to the model's input size.
-5. **Motion check** on the scaled frame.
+3. **Sample gate.** It admits frames by their capture times, never by the wall clock, at the
+   rate that `set_mode` targets. The admit times sit on a fixed grid, so waiting for the next
+   frame does not lower the rate. Frames arrive on the camera's own grid, so the delivered rate
+   can still differ from the target; `stats` reports it.
+4. **Scale** an admitted frame to the model's input size (width and height).
+5. **Motion check** on the scaled frame. After a new stream epoch it lets every sample through
+   for a short time while it learns the new background (15 s in Cairn's gate).
 6. **Model pass,** when the mode and the motion check ask for one.
-7. **Detections out,** as `motion` and `detections` messages.
+7. **Detections out,** as `motion` and `detections` messages. A sample that the motion check
+   skipped is marked as skipped, so "nothing found" and "not looked" differ.
 
 A board supplies decode and scale (one stage, on its own decoder and scaler where it has them) and
 the inference backend. The module host and the engine crates supply the rest: the contract, the
@@ -197,15 +204,33 @@ pub trait Backend: Send {
 A board registers a backend through a `Provider`: its descriptor, its open function and the number
 of contexts to hold, so that passes for several cameras can run at once.
 
-`run` takes a tensor in host memory. Cairn's Rockchip code copies the scaled frame into the NPU's
-input. It can also hand the scaler's buffer to the NPU through calls of its own, beside this
-trait. How a `Frame::Device` reaches inference in the module host is open question 13.
+`run` takes a tensor in host memory. A backend may keep a path for device buffers inside itself,
+as Cairn's Rockchip code does beside this trait, but the trait does not carry one: on the RK3566,
+handing the scaler's buffer to the NPU saved about 1 ms of a 46 to 51 ms sample (about 2 %).
+A `Frame::Device` is copied to host memory before the pass, unless its board's backend takes it
+directly.
+
+The outputs (`Tensors`) are read as floats, or as 8-bit integer codes with their scale and zero
+point where the backend holds them that way. Boxes are then decoded from the integers. On the
+RK3566 this took fetching and decoding the outputs from 7.4 + 2.5 ms to 0.1 + 1.5 ms a pass.
 
 Besides the chain, the module host:
 
 - **Loads a model first in a short-lived child process (a canary),** because a vendor runtime can
   abort the whole process on a bad model file. Only a model that loaded there is opened in the
-  module.
+  module. The check after the load also runs passes and compares their time with the CPU
+  baseline: a model that loads cleanly and runs at the CPU's speed is reported `degraded` before
+  a stream uses it. In Cairn the load in a child process passed in that state, and only the
+  speed comparison showed it.
+- **Takes the CPU baseline in a process that never loaded the accelerator's runtime.** In Cairn a
+  "CPU" session in the process that held the accelerator ran on the NPU and read a ratio of 1.04.
+- **Keeps the model load out of a stream's way.** A decoder open never waits behind a model load.
+  A module answers `open_stream` once the stream's decoder is open and its model is loaded; the
+  deadlines of that stream's calls start from there. A model load has a deadline of its own. In
+  Cairn the first camera's decoder open waited behind a model load at a cold start and timed out.
+- **Gets a writable cache folder of its own** from the process supervisor, for files that a
+  runtime can rebuild, such as a compiled context. Its loss costs only start-up time. On the
+  QCS6490 a cached compiled context took the vendor library's pages from 45.4 to 5.9 MB.
 - **Fetches the vendor's runtime** that its board lists, where that runtime may not be shipped:
   at first start, from a pinned address, checked against a pinned sha256 (the rule of the project
   setup plan). Models are fetched by the server (see "Models").
@@ -219,15 +244,15 @@ Messages over a Unix socket. The exact encoding is an open question. The shapes:
 |---|---|---|
 | `hello` | module → server | contract version, module name and version |
 | `probe` / `probe_result` | both | devices found, decoders available (codec, maximum size), models it can run, why something is not available; per model, an optional measured budget from the module's hardware profile |
-| `benchmark` / `benchmark_result` | both | for one model: passes per second sustained, latency p50 and p95, measured on a reference clip |
-| `open_stream` | server → module | stream id, codec (H.264 or H.265), codec parameters, picture size, the model to use |
-| `access_unit` | server → module | stream id, timestamp, keyframe flag, bytes |
-| `set_mode` | server → module | stream id, mode (`motion`, `detect_on_motion`, `continuous`), passes per second, optional motion zones |
-| `detect_window` | server → module | stream id, from, until: detect in this window whatever the mode (for a camera event) |
-| `motion` | module → server | stream id, timestamp, active or not, changed area |
-| `detections` | module → server | stream id, timestamp of the frame, list of `{label, score, box}` with the box in coordinates from 0 to 1 |
-| `stats` | module → server | per stream: frames decoded, passes run, frames dropped, queue length, latency |
-| `health` | module → server | `healthy`, `degraded` or `wedged`, with the time of completed model passes and, per stream, the age of its outstanding call; `degraded` means passes run at the speed of the CPU baseline, `wedged` means a call ran past its deadline |
+| `benchmark` / `benchmark_result` | both | for one model and input shape: run on a reference clip at rising stream counts, the highest count at which every stream kept its rate and the total passes per second there, and latency p50 and p95 of a pass |
+| `open_stream` | server → module | stream id, codec (H.264 or H.265), codec parameters, picture size, the model and input shape to use |
+| `access_unit` | server → module | stream id, stream epoch, capture time, keyframe flag, bytes |
+| `set_mode` | server → module | stream id, mode (`motion`, `detect_on_motion`, `continuous`), target passes per second, optional motion zones |
+| `detect_window` | server → module | stream id, from, until (capture times): detect in this window whatever the mode (for a camera event) |
+| `motion` | module → server | stream id, stream epoch, capture time, active or not, changed area |
+| `detections` | module → server | stream id, stream epoch and capture time of the frame, whether the frame got a model pass or the motion check skipped it, list of `{label, score, box}` with the box in coordinates from 0 to 1 |
+| `stats` | module → server | per stream: frames decoded, passes run and passes delivered per second, samples skipped by the motion check, frames dropped, queue length; the time a frame waited for the model and the time of the pass, apart |
+| `health` | module → server | `healthy`, `degraded` or `wedged`, with the time of completed model passes and, per stream, the age of its outstanding call, whether its decoder returns pictures and whether it fell back to software decoding; `degraded` means passes run at the speed of the CPU baseline, `wedged` means a call ran past its deadline |
 | `close_stream` | server → module | stream id |
 
 Rules:
@@ -241,10 +266,10 @@ Rules:
 
 ### The server's side: the `Detector` trait
 
-The server sees detection only through the `Detector` trait in `ca-detect-contract`. Each message
-of the contract is one of its calls or events; `hello` is part of connecting. It has two
-implementations: the child-process client, which speaks the contract over the socket, and the fake
-module used in tests.
+The core services see detection only through the `Detector` trait in `ca-detect-contract`. Each
+message of the contract is one of its calls or events; `hello` is part of connecting. It has two
+implementations: the module client, which speaks the contract over the socket that the process
+supervisor hands over, and the fake module used in tests.
 
 ```rust
 pub trait Detector: Send {
@@ -264,7 +289,7 @@ pub trait Detector: Send {
 
 ### Health and restarts
 
-The module host sends `health` at a fixed interval. It rests on two measurements:
+The module host sends `health` at a fixed interval. It rests on three measurements:
 
 - **The time of completed model passes,** without the time a frame waited in the module's queue,
   compared with a CPU baseline. An accelerator whose passes are not several times faster than
@@ -275,13 +300,18 @@ The module host sends `health` at a fixed interval. It rests on two measurements
   in an interval there is no verdict.
 - **The age of each stream's outstanding decode or inference call.** A call that runs past its
   deadline makes the module `wedged`, also while its other streams still complete passes.
+- **Pictures out per stream.** A decoder can open without an error, take every access unit and
+  return no picture: on the QCS6490, sessions past the hardware decoder's limit did. A stream
+  whose decoder has taken a set number of access units, a keyframe among them, and returned no
+  picture is reported in `health` with the reason. Cairn's check used 400 access units and
+  reported each such stream within 20 s.
 
-The planner plans without a module that is `degraded` or `wedged`, and health tells the person
-why.
+The planner plans without a module that is `degraded` or `wedged`, and without a stream whose
+decoder returns no pictures, and health tells the person why.
 
-The module supervisor in the server restarts a module that crashes, and kills and restarts one
-that is `wedged` or whose `health` does not arrive in time. When a module keeps failing, the
-back-off grows steeply.
+The process supervisor restarts a module that crashes. When the core services see a module
+`wedged`, or its `health` does not arrive in time, they ask the process supervisor to kill and
+restart it. When a module keeps failing, the back-off grows steeply.
 Every restart opens new sessions on the accelerator, and a runtime can keep state of old sessions
 that only a reboot clears: Cairn's export tools for the QCS6490 class reboot the board after a
 fixed number of sessions for that reason. So a restart does not always bring an accelerator back.
@@ -312,14 +342,24 @@ The server decides per camera how much analysis it runs. Nobody picks a model or
 
 1. **Probe.** At start, and when a module appears or goes, the server asks every module what it
    can do.
-2. **Measure.** For each module and model it runs a short benchmark on a reference clip. It
-   stores the result per host, and measures again after an update of the module or the model.
-   Where the module's hardware profile gives a measured budget for a model, the server uses that
-   budget and runs no benchmark for it.
-3. **Plan.** It chooses per camera a step, a rate and a model, so that the expected load stays
-   under a share of the measured capacity. The expected load counts how often a camera has motion,
-   learned from what the motion check reports. It prefers, in this order: a step for every
-   camera, then a higher step, then a larger model.
+2. **Measure.** For each module and model it runs a short benchmark on a reference clip, at
+   rising stream counts. A budget worked out from the latency of one stream missed the measured
+   limit in Cairn, by 24 % for one model. It stores the result per host, and measures again after
+   an update of the module or the model. Where the module's hardware profile gives a measured
+   budget for a model, the server uses that budget and runs no benchmark for it.
+3. **Plan.** It chooses per camera a step, a rate, a model and its input shape, so that the
+   expected load stays under a share of the measured capacity. The input shape follows the
+   camera's aspect ratio. It budgets with the rate that a module delivers, as `stats` reports it,
+   not with the target rate. Past a module's ceiling the total falls and cameras are served
+   unevenly (in Cairn, 75 passes a second at 18 cameras and 68 at 20), so the plan stays below
+   the highest stream count that held. It prefers, in this order: a step for every camera, then a
+   higher step, then a larger model.
+
+   Budgets are measured with the motion check letting every sample through, so a budget is the
+   cost of continuous detection. For a camera that detects on motion, the expected load counts
+   how often that camera has motion, learned from what the motion check reports. Until it has
+   learned that, the camera counts at its full rate. When the share proves too low, step 4 steps
+   down.
 4. **Watch.** When a module drops frames or its queue keeps growing, the server steps down. When
    there is room again for some time, it steps back up.
 5. **Re-plan** when a camera is added or removed, or a module appears or goes.
@@ -338,25 +378,43 @@ benchmark results. The benchmark runs only for models without such a budget, for
 CPU and on Intel graphics, where hosts differ too much for profiles.
 
 A budget counts only when it was measured on this project's module, with the decode path that the
-module uses. A ladder that comes from Cairn brings its models; each budget is measured again
-before it counts, and until then the model is benchmarked like any other.
+module uses. A ladder that comes from Cairn brings its models, except a rung whose model licence
+is not on the project's licence list; each budget is measured again before it counts, and until
+then the model is benchmarked like any other.
+
+A hardware profile records the CPU governor that its budgets were measured under. Budgets moved
+with the governor on both of Cairn's boards. Where the host runs another governor, the server
+treats the budget as missing and benchmarks the model.
 
 ### Tier 1 output
 
 The server turns detections into presence per camera and label: `present` from the first
 confirmed detection, `cleared` after the label has not been seen for some time. Confirmation and
-the clear time are constants in code, tuned on the reference clips. Presence goes to the event
-logic, which builds events with a start, an end and labels. Tier 1 runs no tracker.
+the clear time are constants in code, tuned on the reference clips. Only frames that got a model
+pass count: a sample that the motion check skipped neither confirms nor clears a label. Presence
+goes to the event logic, which builds events with a start, an end and labels. Tier 1 runs no
+tracker.
 
 ### Models
 
 - YOLOX (Apache 2.0, https://github.com/Megvii-BaseDetection/YOLOX) is the default family: nano,
-  tiny and small, at input sizes such as 320, 416 and 640. Every accelerator vendor's tools support
-  it, and its head is simple.
-- An NPU needs the model compiled per chip, with a fixed input size and 8-bit weights. The CPU and
-  OpenVINO run ONNX directly.
+  tiny and small, at square input sizes such as 320, 416 and 640, and 640×384 for 16:9 cameras.
+  Every accelerator vendor's tools support it, and its head is simple. Which sizes ship for a
+  target is decided by the accuracy check of its build, not by this list: YOLOX-nano failed at
+  8 bits in three places in Cairn (the quantised file on a CPU, Rockchip's simulator, and INT8
+  on x86).
+- A 640×384 input took 37 to 40 % less NPU time on the RK3566, with person AP50 at 50.6 against
+  50.7 on 16:9 video and about 4 lower on 4:3 material. Cairn measured this on another model
+  family; the builds measure it for YOLOX. The planner picks the input shape by the camera's
+  aspect ratio, with no setting.
+- An NPU needs the model compiled per chip, with a fixed input size. The widths of weights and
+  activations (8 or 16 bits) are chosen per target and model in the model build: on the Qualcomm
+  NPU the width of the activations decided speed (1.3 to 2.5 times) and whether a model worked.
+  The CPU and OpenVINO run ONNX directly.
 - Every model file is built in CI, scored against a reference set, and published with a sha256.
-  The server fetches it at first start and checks the hash.
+  A model is scored on the target itself before it is released; a simulator is for development.
+  On the RK3566 board and simulator scores differed, and one score defect showed only on the
+  Qualcomm NPU. The server fetches the file at first start and checks the hash.
 
 Model families that cannot be used, and why:
 
@@ -382,9 +440,10 @@ NanoDet-Plus and PP-PicoDet.
 | Hailo (for example the Raspberry Pi AI HAT+) | software | HailoRT | Later |
 | NVIDIA | NVDEC | CUDA or TensorRT | Later |
 
-**CPU.** The reference module. It runs everywhere and is the reference in CI. On a Green or a
-Raspberry Pi 4 it carries one or two cameras of continuous detection with a very small model, and
-more when it only looks on motion (estimate, to be measured).
+**CPU.** The reference module. It runs everywhere and is the reference in CI. On a Green's CPU,
+Cairn ran one camera with YOLOX-tiny at 416 at 1.13 to 1.35 passes a second, on 3.2 of the 4
+cores. What a Green or a Raspberry Pi 4 carries with the smallest model, continuously or only on
+motion, is to be measured.
 
 **Intel graphics.** About half of the Home Assistant OS installs are x86 (virtual machine 31.8%,
 generic x86-64 19.9%, https://analytics.home-assistant.io/). The stack is open and already works
@@ -406,6 +465,12 @@ Rockchip's NPU runtime (`librknnrt`) is a closed library. The module loads it wi
 Whether it may be shipped inside the module or must be downloaded at first start is an open
 question; Cairn downloads it at first start, pinned by sha256.
 
+**Qualcomm QCS6490 class (later).** On Cairn's QCS6490-class board the NPU stopped executing
+after about 25 sessions since boot, until a reboot, and a process that exited while the vendor's
+runtime released its sessions aborted in about one run in four. So sessions are scarce there: the
+module keeps one open while it runs, never opens one for a probe, and releases its sessions on
+one thread before it exits (30 of 30 clean runs in Cairn).
+
 ### Conformance kit
 
 Every module ships with a conformance kit and passes it before release:
@@ -418,6 +483,10 @@ Every module ships with a conformance kit and passes it before release:
 - **A time budget.** Per model, the maximum time per pass on the module's reference hardware.
 - **Behaviour.** The handshake, refusing an unknown contract version, a stream that stops, a
   corrupt access unit, a restart after a crash.
+- **A fixed feed.** The kit feeds a clip's access units in order, with the clip's own capture
+  times, never paced by the wall clock, and checks that the module dropped none. So two runs of
+  one build give the same detections. In Cairn, two runs of one build sampled by the wall clock
+  shared three of 88 results.
 
 The kit is a command that runs against a module binary and writes a report. CI runs it for the CPU
 module on every change. Hardware modules run it on runners that have the hardware.
@@ -425,7 +494,7 @@ module on every change. Hardware modules run it on runners that have the hardwar
 ### Where the code lives
 
 - `camera-assistant/camera-assistant`: the contract crate, the shared engine crates, the server's
-  module supervisor and planner, the CPU and Intel modules, the conformance kit.
+  module supervision and planner, the CPU and Intel modules, the conformance kit.
 - A board-specific module can move to its own repository (`camera-assistant-rockchip`,
   `camera-assistant-qualcomm`). It depends on the contract crate and the engine crates by version.
 
@@ -442,7 +511,7 @@ Paths are in https://github.com/bbangert/cairn-nvr unless the row says otherwise
 | The stand-alone detect binary (`plugins/cairn-detect/src/bin/cairn-detect.rs`, `cli.rs`, `multiplex.rs`, `emit.rs`, `control.rs`, `rtp.rs`) | The starting point for the module host crate. Its RTP input is replaced by the contract. |
 | The Rockchip code (the cairn-rockchip repository, https://github.com/bbangert/cairn-rockchip: RKNN, MPP, RGA, the DMA buffer pool, the probe) | `camera-assistant-rockchip` |
 | The Qualcomm backend (QNN through ONNX Runtime, in `plugins/cairn-detect/src/infer/backend/onnxruntime.rs`) and V4L2 decoding | `camera-assistant-qualcomm` |
-| Hardware profiles (`priv/profiles/generic/qcs6490-tier1.yml`; `priv/profiles/rk3566-tier1.yml` in cairn-rockchip) | The repository of each board family. The ladders come along; the budgets are measured again on the new module. |
+| Hardware profiles (`priv/profiles/generic/qcs6490-tier1.yml`; `priv/profiles/rk3566-tier1.yml` in cairn-rockchip) | The repository of each board family. The ladders come along, except a rung whose model licence is not on the project's licence list; the budgets are measured again on the new module. |
 | Export and verification tools (`tools/qdq-export`, `tools/board-bench`, `tools/board-soak`, `plugins/cairn-detect/verify`; `tools/rknn-export` in cairn-rockchip) | The model builds step and the conformance kit |
 | Behaviour that Cairn has in Elixir: the picker (`lib/cairn/pipeline/picker.ex`), the sample gate (`Cairn.Stage.SampleGate`), ladder selection (`lib/cairn/config.ex`), fetching files (`lib/cairn/artifacts.ex`), health and the canary (`lib/cairn/native/health.ex`, `canary.ex`) | Written again in Rust: ladder selection in the server's planner, the rest in the module host crate |
 
@@ -458,9 +527,11 @@ Does not come along:
 
 ## Decisions
 
-1. **Modules are separate processes, one per kind of hardware.** Reason: closed libraries stay out
-   of the server, a driver crash costs detections and never recordings, and modules can be owned
-   and released apart from the server.
+1. **Modules are separate processes, one per kind of hardware, and are never linked into the
+   server.** Reason: closed libraries stay out of the server, a driver crash costs detections and
+   never recordings, and modules can be owned and released apart from the server. Linked in, a
+   vendor library that aborts or a native call that hangs would stop recordings, and each board
+   family would ship its own build of the whole server.
 2. **The contract is compressed substream in, detections out.** Reason: decoding, scaling and
    inference share memory inside the module, and little data crosses the process boundary.
 3. **No settings for models, rates or tiers.** The server measures and decides. Reason: the
@@ -483,6 +554,23 @@ Does not come along:
     scaler. Reason: Cairn's code decodes and scales on the board's hardware through these
     drivers, and decoding in software takes the CPU cores that the rest of the server needs. No
     other module depends on it.
+11. **Time in a module is the stream's capture time, never the wall clock.** The sample gate,
+    `detect_window`, the detections and the conformance kit all use the capture time and stream
+    epoch of each frame. Reason: a wall-clock gate delivered 1.88, 4.17 and 7.5 passes a second
+    for a set 2, 5 and 10 in Cairn, and two wall-clock runs of one build shared almost no
+    results.
+12. **Rates are targets; the planner budgets with delivered rates.** Reason: the rate a module
+    delivers depends on the camera's frame grid, and Cairn's budgets held when they were written
+    in delivered rates.
+13. **Budgets come from runs at rising stream counts, under a recorded CPU governor.** Reason: a
+    budget from the latency of one stream missed the measured limit, past the limit the total
+    falls, and budgets moved with the governor.
+14. **A model ships for a target only after it is scored on that target.** The widths of weights
+    and activations are part of its build. Reason: quantisation defects can show on one
+    accelerator only, and a simulator's score is not the board's.
+15. **`Backend` takes its input in host memory and may offer its outputs as 8-bit codes.**
+    Reason: reading outputs as 8-bit codes saved about 8 ms a pass on the RK3566; a device-buffer
+    input saved about 1 ms (about 2 %), which a backend can still do inside itself.
 
 ## Steps
 
@@ -493,48 +581,60 @@ Does not come along:
 2. **[server] Move the engine from Cairn.** Bring `cairn-detect` and the engine part of
    `cairn-ort` into the repository as library crates with the `ca-` prefix, as the table "What
    moves from Cairn, and where it lands" says. Remove the Rustler types, keep the tests, keep the
-   licence notices and credit Cairn by its repository link in the README.
+   licence notices and credit Cairn by its repository link in the README. From Cairn: the motion
+   gate reports one changed share for the whole thumbnail and has no zones. This step changes it
+   to report the changed area and to apply the motion zones of `set_mode`.
 3. **[CI / tooling] The conformance kit.** On the skeleton of the project setup plan (case format,
    `ca-conformance` runner, report): connect the runner to the real contract, add the behaviour
-   checks, the first set of reference clips with expected detections, and run it for the CPU
-   module in CI.
+   checks, the fixed feed by capture time, the first set of reference clips with expected
+   detections, and run it for the CPU module in CI.
 4. **[server] The module host.** A shared crate that every module uses: the socket, the
-   handshake, one pipeline per stream (decode, scale, motion check, inference), dropping to the
-   next keyframe when behind, and `stats`. The `Board` and `DecodeStage` traits, the canary for
-   model loads, fetching a board's vendor runtime, and `health` from the time of completed passes
-   and the age of outstanding calls.
+   handshake, one pipeline per stream (decode, scale, motion check, inference), the sample gate
+   by capture time, the skipped mark, dropping to the next keyframe when behind, and `stats` with
+   delivered rates and wait and pass times apart. The `Board` and `DecodeStage` traits with an
+   input width and height, the canary for model loads with the speed comparison after it, the
+   CPU baseline in a process that never loaded the accelerator, stream opens that never wait
+   behind a model load, the module's cache folder, fetching a board's vendor runtime, and
+   `health` from the time of completed passes, the age of outstanding calls and pictures out per
+   stream.
 5. **[server] The CPU module.** Software decoding, ONNX Runtime on the CPU, the YOLOX ladder.
    Passes the conformance kit in CI on x86-64 and aarch64.
-6. **[server] The module supervisor.** Finds the installed modules, starts them, runs the
-   handshake, restarts a module that crashes or hangs with a back-off that grows steeply when it
-   keeps failing, kills a module that is `wedged` or whose `health` does not arrive in time, and
-   reports module health in the API. A module crash never affects ingest or recording; a test
-   proves it.
-7. **[server] Feed the substream to a module.** Takes a camera's substream from the ring and sends
-   it as access units. The feed starts in the camera worker of the substream, which holds the
-   ring. Uses the main stream when a camera has no substream and flags that in the camera's
-   health. Never blocks ingest.
-8. **[CI / tooling] Model builds.** Export YOLOX nano, tiny and small to ONNX, quantise, compile
-   per target, score each result on the target or its simulator, and publish the files with their
-   sha256. A fetcher in the server downloads and checks them at first start.
-9. **[server] Benchmark the host.** Runs the benchmark per module and model, stores the results,
-   and runs again after an update of a module or a model. Skips models that have a budget from the
-   module's hardware profile.
-10. **[server] The planner.** Chooses the step, rate, model and module per camera, watches the
-    `stats`, steps down and up, and re-plans on changes. Exposes the chosen level per camera in
-    the API.
+6. **[server] Module supervision.** The process supervisor finds the installed modules,
+   starts them with their cache folders, restarts a module that crashes with a back-off that
+   grows steeply when it keeps failing, and kills and restarts a module that is `wedged` or whose
+   `health` does not arrive in time when the core services ask it to. The core services run the
+   handshake and report module health in the API. A module crash never affects ingest or
+   recording; a test proves it.
+7. **[server] Feed the substream to a module.** The core services read a camera's substream from
+   its worker's pipe, which the process supervisor hands over, and send it to the module as
+   access units with their stream epoch and capture time. Uses the main stream when a camera has
+   no substream and flags that in the camera's health. Never blocks ingest.
+8. **[CI / tooling] Model builds.** Export YOLOX nano, tiny and small to ONNX at square inputs and
+   at 640×384, quantise with the widths of weights and activations chosen per target and model,
+   compile per target, score each result on the target itself before release (a simulator only
+   during development), and publish the files that pass with their sha256. A size that fails the
+   accuracy check on a target does not ship for it. A fetcher in the server downloads and checks
+   the files at first start.
+9. **[server] Benchmark the host.** Runs the benchmark per module and model at rising stream
+   counts, stores the results with the CPU governor, and runs again after an update of a module
+   or a model. Skips models that have a budget from the module's hardware profile, unless the
+   host's governor differs from the profile's.
+10. **[server] The planner.** Chooses the step, rate, model, input shape and module per camera,
+    budgets with delivered rates, watches the `stats`, steps down and up, and re-plans on
+    changes. Exposes the chosen level per camera in the API.
 11. **[server] Detection on camera events.** A camera event from Home Assistant or a Matter zone
     event opens a detection window on that camera, whatever its step.
 12. **[server] Tier 1 presence.** Turns detections into present and cleared per camera and label,
-    and hands them to the event logic. The label set follows Matter's `IdentifiedObject` tags.
+    counting only frames that got a model pass, and hands them to the event logic. The label set follows Matter's `IdentifiedObject` tags.
 13. **[hardware] Intel module: OpenVINO inference.** Inference on the graphics, or on the NPU of
     an Intel Core Ultra, with software decoding first.
 14. **[hardware] Intel module: Quick Sync decoding.** Hardware decoding of H.264 and H.265 for
-    the substream. Falls back to software decoding per stream and says so in `stats`.
+    the substream. Where the hardware decoder cannot take a stream, that stream decodes in
+    software, and `health` reports it as a state of that stream with the reason (decision 9).
 15. **[hardware] Rockchip module.** The RKNN module from Cairn's Rockchip code: runtime loaded
     with `dlopen` and fetched at first start, models compiled for the RK3566, its hardware profile
-    for the RK3566 with budgets measured on this module, decoding and scaling through MPP and
-    RGA. Passes the conformance kit on a Green once Rockchip's kernel is available there.
+    for the RK3566 with budgets measured on this module and the governor they were measured
+    under, decoding and scaling through MPP and RGA. Passes the conformance kit on a Green once Rockchip's kernel is available there.
 16. **[os] Rockchip's kernel on the Green.** Work out the route with the Home Assistant OS
     maintainers to the NPU, decoder and scaler drivers of Rockchip's kernel on a Green
     (home-assistant/operating-system#3089), and test the Rockchip module on it. Tracking issue.
@@ -544,9 +644,9 @@ Does not come along:
     to `person`, `pet` or `vehicle`, with the fine class kept next to it, and tests.
 19. **[documentation] How to write a module.** The contract, the conformance kit, model builds and
     how a module is released.
-20. **[hardware] Measure the cost of the process boundary.** On a Home Assistant Green and on an
-    x86 host: memory and CPU of a module as a process, compared with the same module linked into a
-    test binary, and what a crash costs in each form. Answers open question 12.
+20. **[hardware] Measure the cost of a module process.** On a Home Assistant Green and on an x86
+    host: memory and CPU of the CPU module as a process, with no stream and per added stream,
+    read after hours of running and not just after start, and the time a restart costs.
 
 ## Order
 
@@ -595,21 +695,15 @@ Does not come along:
     measured on a Green. Until then a Green detects on the CPU.
 11. **Runners with hardware.** Who hosts CI runners with an Intel host and a Green, so that hardware
     modules run the kit on every release?
-12. **Linking a module into the server.** The `Detector` trait allows it. It saves the copy of the
-    substream and the base memory of a second process. But then a vendor library that aborts or a
-    native call that hangs stops recordings, the server links FFmpeg and vendor runtimes, and each
-    board family ships its own build of the whole server. Step 20 decides it; until then every
-    module is a process.
-13. **Device frames into inference.** `Backend::run` takes a tensor in host memory. Options: copy
-    a device frame to host memory before the pass, or give `Backend` an input path for device
-    buffers, as Cairn's Rockchip code has beside the trait. Cairn measured both on the RK3566:
-    handing over the scaler's buffer saved about 1 ms per frame, some 2 %, and its chain copies.
-    Decided with a measurement when the Rockchip module is built (step 15).
 
 ## Later, and what this must not block
 
-- **Tier 2, tracking.** The contract returns boxes per frame with timestamps, which a tracker
-  needs. The tracker runs in the server or in a module; the contract must not assume either.
+- **Tier 2, tracking.** The contract returns boxes per frame with their capture time, which a
+  tracker's motion step needs. Following people at low rates used an appearance embedding per
+  person box, from a second model that shares the accelerator with the detector. That model and
+  its embeddings stay inside the module, and the tracker that uses them runs there too; a
+  detection then gains a track id. The planner counts the cost per person where a second model
+  runs per person: on the RK3566 it was about 5 to 6 ms of NPU time per person.
 - **Tier 3, recognition.** Faces and licence plates as optional local modules. They return labels
   with extra attributes; the `detections` message leaves room for that.
 - **More modules.** Qualcomm QCS6490 class (QNN), Hailo, NVIDIA, and others through the same

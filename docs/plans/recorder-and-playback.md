@@ -80,11 +80,14 @@ Media is served with HTTP range requests (`docs/ha-api.md`).
 
 The segment writer has two halves, one per recorded stream:
 
-- The **muxer** runs in the stream's camera worker (server foundation plan). It reads frames
+- The **muxer** runs in the camera's worker (server foundation plan). It reads frames
   from the stream's ring, turns them into fragments in the format of the ingest plan, and
   writes them into a pipe.
 - The **recorder writer** reads the pipe outside the worker and writes the segment files to the
-  primary location (storage plan), the index and the events. A worker cannot write files.
+  primary location (storage plan), the index and the events. A worker cannot write files. The
+  recorder is part of the core services, which run in a process of their own; the process
+  supervisor hands the recorder the read end of each recording's pipe, and copies no media
+  itself (server foundation plan).
 
 A slow disk never stalls the camera: the recording's queue in the worker is bounded, and when
 the recorder reads too slowly, the recording drops to the next keyframe and reports the gap
@@ -92,8 +95,11 @@ the recorder reads too slowly, the recording drops to the next keyframe and repo
 crashes or is started again, the recorder writer closes the open segment files at that point
 and starts the recording again as soon as the worker is back; the break is a gap with a new
 init id. Long-lived **recorder services** run once in the server: the index,
-retention, emergency cleanup, the maker of event stills and the playback endpoints. Where the
-recorder writer and these services run is open question 6 of the server foundation plan.
+retention, emergency cleanup, the maker of event stills and the playback endpoints. They run
+in the core services, next to the recorder writer. A crash of the core services leaves the
+camera workers and their rings standing. After the restart, the recovery at start (below)
+repairs the open segment files, and each recording starts again with a gap, as after a worker
+restart.
 
 ### The segment file
 
@@ -107,12 +113,14 @@ plan, unchanged.
   **fragments** with the same init id. It is a valid fragmented MP4 file that common players
   open.
 - A segment is **closed** (both files at once) when:
-  - it reaches the target length (open question 1; proposal: about one minute);
+  - it has reached the target length (open question 1; proposal: about one minute) and the
+    next video fragment starts with a keyframe;
   - the init id changes (a codec change or a gap; see the ingest plan);
   - recording of the stream stops (event ended in `events` mode, mode changed, camera stopped);
   - the recording fell behind and reported a gap (ingest plan, "The ring").
-- Because every video fragment starts with a keyframe, every segment starts with a keyframe and
-  can be played on its own.
+- A segment starts only at a video fragment that starts with a keyframe, so every segment can
+  be played on its own. A fragment that continues a group of pictures past the muxer's bound
+  (ingest plan, decision 4) always goes into the segment that is open.
 - While a file is open, the writer appends one fragment at a time. It flushes after each
   fragment and syncs to disk when the file is closed and at a fixed interval while it is open
   (open question 2). After a crash the file is readable up to the last whole fragment.
@@ -156,13 +164,15 @@ It makes lookups fast. Everything in it can be rebuilt from the files.
 | `meta` | Key and value | schema version, last rebuild |
 
 - The **fragment table** is a compact blob per segment: for each fragment pair its start
-  (relative to the segment start), its duration, and per track the byte offset and size. With it, the server writes an HLS playlist
+  (relative to the segment start), its duration, whether its video fragment starts with a
+  keyframe, and per track the byte offset and size. With it, the server writes an HLS playlist
   without reading any video file.
 - `placements` is shared with the storage manager, which adds and removes rows when it copies
   or deletes. Its rules for copies are in the storage plan.
 - **Rebuild**: walk `recordings/` and `events/` on every available location. For a segment file,
   read the camera, stream and start from its path, then read only the box headers (`moof`,
-  `tfdt`, `prft`, sizes) to fill in the fragment table and the end. For an event, read the event
+  `tfdt`, `prft`, the first sample's sync flag, sizes) to fill in the fragment table and the
+  end. For an event, read the event
   file. A file found on two locations becomes one row in `segments` or `events` and two rows in
   `placements`. The two files of a segment are found by their shared start. A rebuild runs when `index.db` is missing or its schema is unknown, and on
   request through the API.
@@ -233,7 +243,8 @@ Behaviour:
 ### Uploaded segments (Matter Push AV)
 
 Matter cameras do not go through the ring in the Preview. The Push AV endpoint (Matter plan)
-receives the camera's CMAF uploads, one folder per track, and hands them to the recorder:
+receives the camera's CMAF uploads, one folder per track; the camera's worker checks them and
+hands them to the recorder:
 
 - `intake_init(camera, session, track, init)` when a session's init segment arrives: this
   starts a new segment for that track, as a new init id does for an RTSP stream;
@@ -318,7 +329,8 @@ playlist covers one track:
   of its init segment, and `EXT-X-PROGRAM-DATE-TIME` with its wall-clock start.
 - For each fragment of the file: `EXTINF` with its duration and `EXT-X-BYTERANGE` with its size
   and offset from the fragment table. So each fragment is one HLS segment, a player can seek to
-  any keyframe, and the video and audio playlists have the same segment boundaries.
+  any keyframe, and the video and audio playlists have the same segment boundaries. A playlist
+  for an event or a time range starts at a fragment that starts with a keyframe.
 - `EXT-X-DISCONTINUITY` between files whose init ids differ or with a gap between them.
 - `EXT-X-TARGETDURATION` from the longest fragment, and the version number that these tags need
   according to RFC 8216.
@@ -328,7 +340,8 @@ playlist covers one track:
 
 **MP4 for download.** One MP4 file for an event or a time range, with video and audio in it:
 one init segment with both tracks, then per fragment pair one `moof` with a `traf` per track and
-the samples of both, with the decode times rewritten so the file has one timeline. This moves
+the samples of both, with the decode times rewritten so the file has one timeline. It starts at
+a fragment that starts with a keyframe. This moves
 bytes and rewrites box headers; it never touches the video itself. A range that spans
 two init ids is cut at the first change (rare: a codec change). Fragmented MP4 is chosen for
 the Preview because it needs no second pass; whether a progressive MP4 (`moov` first) is
@@ -391,16 +404,17 @@ Proposed in this plan (to confirm in review):
    the fragment format are steps 4 and 5 of the ingest plan). Outside the worker: read the
    pipe, write files in the layout above through the location interface, close them by the
    rules above, flush and sync. rocko's code hands the pipe to a client that fetches it once
-   over HTTP; this step has the recorder writer read it instead, in the process that open
-   question 6 of the server foundation plan settles. Tests with fragments from the sample
-   streams of the ingest plan, and with a reader slower than the camera.
+   over HTTP; this step has the recorder writer in the core services read it instead, from the
+   read end that the process supervisor hands over. Tests with fragments from the sample
+   streams of the ingest plan, with a fragment that continues a group of pictures past the
+   muxer's bound, and with a reader slower than the camera.
 2. **[server] The index.** Schema with migrations, writes from the writer, queries for spans
    and for fragments of a time range.
 3. **[server] Recovery and rebuild.** Repair of open files at start, and the full rebuild from
    the files on all locations. Tests that delete the index, cut files in half and put the same
    file on two locations.
 4. **[server] Recording modes and the event lifecycle.** Off, events and continuous; demand on
-   the stream's worker; pre-roll, post-roll and the maximum event length; `open_event`,
+   the camera's worker; pre-roll, post-roll and the maximum event length; `open_event`,
    `update_event`, `close_event`; the event files; `recording_state`. rocko's recordings run
    for a fixed length (at most one hour by default). Continuous mode, and an event that is
    extended while it is open, need a recording without a fixed length that runs until the
@@ -429,8 +443,9 @@ Proposed in this plan (to confirm in review):
 
 ## Order
 
-Step 1 needs the ring (ingest plan, steps 4 and 7) and the file-system location (storage plan,
-step 1), and open question 6 of the server foundation plan. Step 2 runs next to step 1. Step 3
+Step 1 needs the ring (ingest plan, steps 4 and 7), the file-system location (storage plan,
+step 1), and the core services in their own process with the pipes the process supervisor
+hands over (server foundation plan). Step 2 runs next to step 1. Step 3
 needs steps 1 and 2. Step 4 needs step 1 and the camera workers of the server foundation plan. Steps 5 and 6 need step 4. Step 7 needs steps 2 and
 4; step 8 needs step 7 and the free-space check of the storage plan. Step 9 needs step 4 and is
 then small. Steps 10 and 11 need step 2. Step 12 needs step 4 and the answer to open question

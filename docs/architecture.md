@@ -33,11 +33,12 @@ It is not a replacement for Frigate, which serves people who want every option. 
 
 ## The parts of the server
 
-The server is written in Rust. It is a small group of processes: a process supervisor, one worker per camera connection, and the detection modules. Its media layer (the process model, ingest, the ring and live view) is built on [rocko](https://github.com/edenhaus/rocko), a media daemon for Home Assistant. Plan: [docs/plans/server-foundation.md](plans/server-foundation.md).
+The server is written in Rust. It is a small group of processes: a process supervisor, one worker per camera, the core services, and the detection modules. Its media layer (the process model, ingest, the ring and live view) is built on [rocko](https://github.com/edenhaus/rocko), a media daemon for Home Assistant. Plan: [docs/plans/server-foundation.md](plans/server-foundation.md).
 
 | Part | What it does |
 |---|---|
-| Process supervisor | Starts one worker per camera connection, watches it and restarts it. |
+| Process supervisor | The main process. Starts one worker per camera, the core services and the detection modules, watches them and restarts them. Hands each consumer the pipe it reads, and copies no media. |
+| Core services | One process for the camera registry, the recorder's files and index, storage, event logic, playback, the API and the web interface. |
 | Ingest | An RTSP client for main stream and substream, an HTTPS endpoint for Matter Push AV uploads, and a WebRTC peer for cameras that offer nothing else. |
 | Ring | Per camera stream, the last seconds of video and audio in memory as compressed frames. Supplies pre-roll and the picture a new viewer starts with. |
 | Recorder | Turns frames into fMP4 fragments and writes continuous segments and event clips, with an index in SQLite. The files describe themselves, so the index can be rebuilt from disk. |
@@ -68,7 +69,7 @@ flowchart LR
 
 The ring holds compressed video only. The recorder and live view pass it on unchanged. Only a detection module decodes video, and only the small substream. A crash in a detection module costs detections, never recordings.
 
-Each camera connection runs in its own worker process, with a watchdog for streams that stall silently and for workers that hang. A worker runs in a sandbox: the code that reads a camera's stream cannot open or write files. A crash in a worker costs that camera for a moment, never the others. Uploads from Matter cameras arrive at an endpoint outside the workers, which writes them to disk; whether it checks them in a sandbox is an open question of the Matter plan. The recorder, storage, events, the API and the web interface run outside the workers. The API and the web interface require authentication.
+Each camera runs in its own worker process, which holds all of that camera's connections: the main stream, the substream, the talk-back channel and, for a Matter camera, its WebRTC session. The worker puts both streams on one timeline, from the camera's own clock where the camera sends RTCP sender reports. A watchdog catches streams that stall silently and workers that hang. A worker runs in a sandbox with every layer the kernel offers: the code that reads a camera's stream cannot open or write files. Health reports a layer that the kernel lacks. A crash in a worker costs that camera's streams for a moment, never another camera. Uploads from Matter cameras arrive at an endpoint outside the workers, which writes them to disk; whether it checks them in a sandbox is an open question of the Matter plan. The recorder, storage, events, the API and the web interface run outside the workers, in the core services process. It reads the workers' output from pipes that the process supervisor hands over. A crash in the core services leaves the camera connections and their rings standing. The API and the web interface require authentication.
 
 ## Cameras
 
@@ -214,7 +215,7 @@ The server is one Rust workspace. The allowed dependencies between its crates ar
 | Term | Meaning |
 |---|---|
 | App | A program that Home Assistant OS runs next to Home Assistant, in its own container. |
-| Camera worker | The process that holds one connection to a camera, with its ring and its live viewers. |
+| Camera worker | The process that holds all connections to one camera, with their rings and their live viewers. |
 | CMAF, fMP4 | MP4 cut into small fragments. Camera Assistant stores and serves video in it. |
 | HLS | Video played over plain HTTP from a list of segments. |
 | NPU | A chip, or part of one, that runs detection models fast and with little power. |
