@@ -229,8 +229,9 @@ available memory was 2.43 GB at the lowest of 2.73 GB idle, at 33.8 °C
 
 - **The NPU, MPP and RGA all rest on Rockchip's kernel,** as the Rockchip module does in the
   [detection plan](../../plans/detection.md). Cairn has no figure for the mainline drivers.
-- **Open question 4 has a measured answer on this kernel.** The NPU runtime opened without
-  `/proc/device-tree`; MPP failed every init without it. The six nodes are the device entries.
+- **Open question 4 has a partial answer on this kernel.** Under podman, the NPU runtime opened
+  without `/proc/device-tree`; MPP failed every init without it. The six nodes are the device
+  entries. Nothing was run in a Home Assistant app container.
 - **The runtime reported errors only on its error output, and some calls returned success.**
   `Backend::run` takes a host tensor; Cairn checked its layout before the call.
 - **`Backend::sibling` is the runtime's duplicate call.** Cairn's budgets were measured at

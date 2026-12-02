@@ -153,8 +153,8 @@ both checked against pinned sha256 values.
   measured)". Cairn measured one camera with YOLOX-tiny at 1.13 to 1.35 passes a second and
   nothing smaller.
 - **The Intel module starts from nothing measured.** The plan has Quick Sync or VAAPI decoding
-  and OpenVINO inference, and open question 8 asks whether ONNX Runtime's OpenVINO provider
-  would reuse Cairn's engine. Cairn has no OpenVINO code, and its VAAPI and Quick Sync decode
+  and OpenVINO inference, and open question 8 weighs OpenVINO directly against ONNX Runtime's
+  OpenVINO provider, which reuses Cairn's engine. Cairn has no OpenVINO code, and its VAAPI and Quick Sync decode
   code never ran on hardware.
 - **Builds meet the C library question.** [Project setup](../../plans/project-setup.md) puts
   the image on glibc and leaves the server binaries' C library open. Every build on this page
