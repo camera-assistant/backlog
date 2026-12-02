@@ -33,12 +33,13 @@ It is not a replacement for Frigate, which serves people who want every option. 
 
 ## The parts of the server
 
-The server is written in Rust. It is a small group of processes: a process supervisor, one worker per camera, the core services, and the detection modules. Its media layer (the process model, ingest, the ring and live view) is built on [rocko](https://github.com/edenhaus/rocko), a media daemon for Home Assistant. Plan: [docs/plans/server-foundation.md](plans/server-foundation.md).
+The server is written in Rust. It is a small group of processes: a small main process, which starts the process supervisor and the core services; one worker per camera, which the process supervisor starts; and the detection modules, which the core services start. Its media layer (the process model, ingest, the ring and live view) is built on [rocko](https://github.com/edenhaus/rocko), a media daemon for Home Assistant. Plan: [docs/plans/server-foundation.md](plans/server-foundation.md).
 
 | Part | What it does |
 |---|---|
-| Process supervisor | The main process. Starts one worker per camera, the core services and the detection modules, watches them and restarts them. Hands each consumer the pipe it reads, and copies no media. |
-| Core services | One process for the camera registry, the recorder's files and index, storage, event logic, playback, the API and the web interface. |
+| Main process | The container's first process. Starts the process supervisor and the core services, watches both and restarts them. |
+| Process supervisor | Starts one worker per camera, watches it and restarts it. Owns the shared WebRTC port, hands each consumer the pipe it reads, and copies no media. Runs in a sandbox of its own. |
+| Core services | One process for the camera registry, the recorder's files and index, storage, event logic, playback, the API and the web interface. Starts, watches and restarts the detection modules. |
 | Ingest | An RTSP client for main stream and substream, an HTTPS endpoint for Matter Push AV uploads, and a WebRTC peer for cameras that offer nothing else. |
 | Ring | Per camera stream, the last seconds of video and audio in memory as compressed frames. Supplies pre-roll and the picture a new viewer starts with. |
 | Recorder | Turns frames into fMP4 fragments and writes continuous segments and event clips, with an index in SQLite. The files describe themselves, so the index can be rebuilt from disk. |
@@ -69,7 +70,7 @@ flowchart LR
 
 The ring holds compressed video only. The recorder and live view pass it on unchanged. Only a detection module decodes video, and only the small substream. A crash in a detection module costs detections, never recordings.
 
-Each camera runs in its own worker process, which holds all of that camera's connections: the main stream, the substream, the talk-back channel and, for a Matter camera, its WebRTC session. The worker puts both streams on one timeline, from the camera's own clock where the camera sends RTCP sender reports. A watchdog catches streams that stall silently and workers that hang. A worker runs in a sandbox with every layer the kernel offers: the code that reads a camera's stream cannot open or write files. Health reports a layer that the kernel lacks. A crash in a worker costs that camera's streams for a moment, never another camera. Uploads from Matter cameras arrive at an endpoint outside the workers, which writes them to disk; whether it checks them in a sandbox is an open question of the Matter plan. The recorder, storage, events, the API and the web interface run outside the workers, in the core services process. It reads the workers' output from pipes that the process supervisor hands over. A crash in the core services leaves the camera connections and their rings standing. The API and the web interface require authentication.
+Each camera runs in its own worker process, which holds all of that camera's connections: the main stream, the substream, the talk-back channel and, for a Matter camera, its WebRTC session. The worker puts both streams on one timeline, from the camera's own clock where the camera sends RTCP sender reports. A watchdog catches streams that stall silently and workers that hang. A worker runs in a sandbox with every layer the kernel offers: the code that reads a camera's stream cannot open or write files. Health reports a layer that the kernel lacks. A crash in a worker costs that camera's streams for a moment, never another camera. Uploads from Matter cameras arrive at an endpoint in the core services, where TLS ends. Their bytes are parsed only in that camera's worker, which the process supervisor starts when an upload begins; the worker checks the segments and hands them to the recorder. The recorder, storage, events, the API and the web interface run outside the workers, in the core services process. It reads the workers' output from pipes that the process supervisor hands over. A crash in the core services leaves the camera connections and their rings standing. The API and the web interface require authentication.
 
 ## Cameras
 
@@ -92,7 +93,7 @@ A client asks for a camera at a moment, now or in the past, and gets back the wa
 
 | Use | First choice | Otherwise |
 |---|---|---|
-| Live view, RTSP | WebRTC from the camera's one connection: lowest delay, and works away from home without Home Assistant Core carrying video. | fMP4 over a WebSocket, for codecs and audio WebRTC cannot carry. |
+| Live view, RTSP | WebRTC from the camera's one connection: lowest delay, and works away from home without Home Assistant Core carrying video. | Live fMP4 over HTTP, for codecs and audio WebRTC cannot carry. |
 | Live view, Matter | Until after the MVP: the camera's own WebRTC session straight to the viewer, as today. Then: one session to the server, passed on to every viewer. | Near-live from a continuous Push AV upload. |
 | Recordings | HLS over the stored segments. They are CMAF already, so nothing is converted. | WebRTC when the client cannot reach the server. MP4 for download and notifications. |
 

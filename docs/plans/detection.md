@@ -89,8 +89,9 @@ Apache 2.0). Its detection engine is donated to this project and is the starting
 ### Detection modules
 
 A detection module is a separate process, one per kind of hardware. It serves every camera that
-the server gives it. The process supervisor starts and watches it. The core services send it the
-access units and read its detections.
+the server gives it. The core services start and watch it, send it the access units and read its
+detections. A module needs device files and vendor libraries, which a process started below the
+sandboxed process supervisor could not reach (server foundation plan, "The sandbox").
 
 A module is a library first: a `Board` value, which holds everything that differs per hardware
 family, plus the shared module host, which runs the chain around it (see "Inside a module"). A
@@ -107,8 +108,8 @@ own, never linked into the server (decision 1).
 Why a separate process:
 
 - A vendor's closed library never loads into the server.
-- A driver crash cannot stop a recording. It costs detections, and the process supervisor
-  restarts the module.
+- A driver crash cannot stop a recording. It costs detections, and the core services restart
+  the module.
 - A module can be built, tested, released and owned by the people who have the hardware.
 - The input is compressed video, so little data crosses the process boundary. No shared memory
   is needed.
@@ -228,7 +229,7 @@ Besides the chain, the module host:
   A module answers `open_stream` once the stream's decoder is open and its model is loaded; the
   deadlines of that stream's calls start from there. A model load has a deadline of its own. In
   Cairn the first camera's decoder open waited behind a model load at a cold start and timed out.
-- **Gets a writable cache folder of its own** from the process supervisor, for files that a
+- **Gets a writable cache folder of its own** from the core services, for files that a
   runtime can rebuild, such as a compiled context. Its loss costs only start-up time. On the
   QCS6490 a cached compiled context took the vendor library's pages from 45.4 to 5.9 MB.
 - **Fetches the vendor's runtime** that its board lists, where that runtime may not be shipped:
@@ -268,8 +269,8 @@ Rules:
 
 The core services see detection only through the `Detector` trait in `ca-detect-contract`. Each
 message of the contract is one of its calls or events; `hello` is part of connecting. It has two
-implementations: the module client, which speaks the contract over the socket that the process
-supervisor hands over, and the fake module used in tests.
+implementations: the module client, which speaks the contract over a socket to the module that
+the core services started, and the fake module used in tests.
 
 ```rust
 pub trait Detector: Send {
@@ -309,9 +310,8 @@ The module host sends `health` at a fixed interval. It rests on three measuremen
 The planner plans without a module that is `degraded` or `wedged`, and without a stream whose
 decoder returns no pictures, and health tells the person why.
 
-The process supervisor restarts a module that crashes. When the core services see a module
-`wedged`, or its `health` does not arrive in time, they ask the process supervisor to kill and
-restart it. When a module keeps failing, the back-off grows steeply.
+The core services restart a module that crashes, and kill and restart one that is `wedged` or
+whose `health` does not arrive in time. When a module keeps failing, the back-off grows steeply.
 Every restart opens new sessions on the accelerator, and a runtime can keep state of old sessions
 that only a reboot clears: Cairn's export tools for the QCS6490 class reboot the board after a
 fixed number of sessions for that reason. So a restart does not always bring an accelerator back.
@@ -467,8 +467,9 @@ question; Cairn downloads it at first start, pinned by sha256.
 
 **Qualcomm QCS6490 class (later).** On Cairn's QCS6490-class board the NPU stopped executing
 after about 25 sessions since boot, until a reboot, and a process that exited while the vendor's
-runtime released its sessions aborted in about one run in four. So sessions are scarce there: the
-module keeps one open while it runs, never opens one for a probe, and releases its sessions on
+runtime released its sessions aborted in about one run in four. So sessions are scarce there, and
+every start of the module costs one, also after a restart of the core services: the module keeps
+one open while it runs, never opens one for a probe, and releases its sessions on
 one thread before it exits (30 of 30 clean runs in Cairn).
 
 ### Conformance kit
@@ -494,7 +495,7 @@ module on every change. Hardware modules run it on runners that have the hardwar
 ### Where the code lives
 
 - `camera-assistant/camera-assistant`: the contract crate, the shared engine crates, the server's
-  module supervision and planner, the CPU and Intel modules, the conformance kit.
+  module supervisor and planner, the CPU and Intel modules, the conformance kit.
 - A board-specific module can move to its own repository (`camera-assistant-rockchip`,
   `camera-assistant-qualcomm`). It depends on the contract crate and the engine crates by version.
 
@@ -599,11 +600,10 @@ Does not come along:
    stream.
 5. **[server] The CPU module.** Software decoding, ONNX Runtime on the CPU, the YOLOX ladder.
    Passes the conformance kit in CI on x86-64 and aarch64.
-6. **[server] Module supervision.** The process supervisor finds the installed modules,
-   starts them with their cache folders, restarts a module that crashes with a back-off that
-   grows steeply when it keeps failing, and kills and restarts a module that is `wedged` or whose
-   `health` does not arrive in time when the core services ask it to. The core services run the
-   handshake and report module health in the API. A module crash never affects ingest or
+6. **[server] The module supervisor.** The core services find the installed modules, start them
+   with their cache folders, restart a module that crashes with a back-off that grows steeply
+   when it keeps failing, kill and restart a module that is `wedged` or whose `health` does not
+   arrive in time, run the handshake and report module health in the API. A module crash never affects ingest or
    recording; a test proves it.
 7. **[server] Feed the substream to a module.** The core services read a camera's substream from
    its worker's pipe, which the process supervisor hands over, and send it to the module as
@@ -644,7 +644,7 @@ Does not come along:
     to `person`, `pet` or `vehicle`, with the fine class kept next to it, and tests.
 19. **[documentation] How to write a module.** The contract, the conformance kit, model builds and
     how a module is released.
-20. **[hardware] Measure the cost of a module process.** On a Home Assistant Green and on an x86
+20. **[hardware] Measure the cost of the process boundary.** On a Home Assistant Green and on an x86
     host: memory and CPU of the CPU module as a process, with no stream and per added stream,
     read after hours of running and not just after start, and the time a restart costs.
 

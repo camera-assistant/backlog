@@ -473,8 +473,9 @@ fragments from the sample streams.
   WebRTC from the camera worker: a viewer gets the camera's RTP packets as they arrive and
   starts from the newest group of pictures, and AAC is converted to Opus. The live view plan
   fits it to Camera Assistant.
-- **Detection modules (MVP).** They subscribe to the substream ring like any consumer and get
-  compressed frames.
+- **Detection modules (MVP).** The core services read the substream's compressed frames from
+  the worker's pipe, like any consumer of the ring, and send them to the module (detection
+  plan).
 - **Matter live view through the server, and a near-live feed from continuous Push AV.** Both
   put frames into the same ring.
 - **Cameras that only offer WebRTC.** A WebRTC peer as another ingest.
