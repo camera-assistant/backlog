@@ -116,14 +116,16 @@ night footage, pets and vehicles.
 
 - **The motion changes carry over.** They need boxes and a capture time per batch, no pixels,
   and can run on either side of the detection contract.
-- **The embedding needs three additions to the plans.** An optional embedding per detection
-  in the contract. A second model and a crop step in the module host, after inference. One
-  scheduler for both models in the module, since they share one NPU.
-- **Its cost is per person, not per pass.** The planner in the detection plan budgets per
-  pass. The four-camera case above was tipped over by the number of people.
+- **The embedding stays in the module.** The detection plan puts it, from a second model that
+  shares the accelerator with the detector, inside the module after the MVP. A crop step after
+  inference and one scheduler for both models, since they share one NPU, are not in the plans.
+- **Its cost is per person, not per pass.** The detection plan's planner counts the cost per
+  person where a second model runs per person. The four-camera case above was tipped over by the
+  number of people.
 - **Crops from the unscaled frame scored about 0.3 points higher** than crops from the
   detector's input. Using them means the decode stage keeps the source frame.
-- **Where the tracker runs is open.** In the module, embeddings never cross the contract and
-  a module restart loses every identity. In the core services, identities survive a restart
-  and each person box sends 512 bytes across.
+- **The tracker runs in the module.** The detection plan keeps it there, and a detection gains
+  a track id. Embeddings never cross the contract, and a module restart loses every identity.
+  In the core services, identities would survive a restart and each person box would send 512
+  bytes across.
 - **On a Green all of this depends on the NPU,** and so on Rockchip's kernel.

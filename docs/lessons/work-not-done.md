@@ -120,26 +120,31 @@ equality of detections with the gate on and off. Thinned decoding on a hardware 
 - **Decoding every access unit carries over.** The contract sends every access unit and the
   module host decodes all of them before the sample gate, which is the arrangement the recall
   figures support.
-- **The sample gate needs its rate stated in delivered terms.** `set_mode` carries passes per
-  second and the plan's gate admits by wall clock. With a gate like Cairn's, 40 cameras at 2
-  are 80 passes a second as configured and 75 as delivered, and a budget measured one way does
-  not match a plan summed the other way.
+- **The sample gate's rate is stated in delivered terms.** `set_mode` carries a target in
+  passes per second, the plan's gate admits by capture time on a fixed grid, `stats` reports
+  the delivered rate, and the planner budgets with it. With a gate like Cairn's, 40 cameras at
+  2 are 80 passes a second as configured and 75 as delivered, and a budget measured one way
+  does not match a plan summed the other way.
 - **The motion gate carries over.** The plan moves it to the engine crates; the Rust gate is
   the reference implementation. It reads the scaled frame, as step 5 of the chain does, so its
   thumbnail takes the shape of each `Board`'s resize rule.
-- **Its defaults and its output do not match the plans yet.** The plan has no settings and
-  does not say how the motion check's constants are set; Cairn's defaults were run against two quiet scenes and
-  registered nothing on the distant one. The `motion` message and `set_mode` name a changed
-  area and motion zones; the gate reports one share for the whole thumbnail and has no zones.
-- **The contract needs to tell "skipped" from "found nothing".** The `detections` message has
-  no such mark, and tier 1 presence is `cleared` when a label "has not been seen for some
-  time". Cairn's test was of a tracker, which tier 1 does not run; no run on footage covers a
-  presence rule with the gate on.
-- **Running the model after an epoch change depends on the module seeing the epoch.** The
+- **Its defaults and its output do not match the plans yet.** The plan has no settings and does
+  not say how the motion check's constants are set; Cairn's defaults were run against two quiet
+  scenes and registered nothing on the distant one. The `motion` message and `set_mode` name a
+  changed area and motion zones; the gate reports one share for the whole thumbnail and has no
+  zones, and step 2 of the detection plan changes it to report the area and apply the zones.
+- **The contract tells "skipped" from "found nothing".** The `detections` message marks a sample
+  that the motion check skipped, and tier 1 presence counts only frames that got a model pass,
+  with a recheck of a present label at a fixed interval. Cairn's test was of a tracker, which
+  tier 1 does not run; no run on footage covers a presence rule with the gate on.
+- **Running the model after an epoch change carries over.** The
   [ingest plan](../plans/rtsp-ingest-and-ring.md) starts a new epoch on a reconnect or a
-  timestamp jump. The contract's `access_unit` message does not list one.
+  timestamp jump. The contract's `access_unit` message carries the epoch, and the motion check
+  lets every sample through for a short time after a new one.
 - **Detecting on the substream carries over;** it is the contract. Where the plan falls back to
   the main stream, Cairn's figures for 5 MP streams apply: 28 to 32 % of a core per camera with
   software decode, and four streams at most through the QCS6490's hardware decoder.
-- **What the gate does to a camera count is open.** The planner counts how often a camera has
-  motion in its expected load. Cairn has no budget measured that way.
+- **What the gate does to a camera count is learned, not measured.** The plan measures budgets
+  with the motion check letting every sample through, and counts how often a camera has motion
+  in its expected load, learned from what the motion check reports. Cairn has no budget
+  measured with the gate on.

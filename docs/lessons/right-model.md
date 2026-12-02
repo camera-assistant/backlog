@@ -112,25 +112,28 @@ same file scored 0.80 on a CPU, and no CPU run reproduced it.
   with a measured budget each, and measures every budget again on the new module. Cairn's
   RK3566 budgets were taken at `schedutil` and at one fixed rate; six of the seven Qualcomm
   budgets were never measured as budgets.
-- **A rectangular input needs width and height through `Board` and `DecodeStage`.** The plan
-  speaks of "the model's input size" and of sizes such as 320, 416 and 640. A camera's shape
-  then decides which build suits it, and the planner chooses a model per camera; Cairn ran one
+- **A rectangular input carries over.** The plan passes width and height through `Board` and
+  `DecodeStage`, builds 640×384 next to square sizes, and the planner picks the input shape by
+  the camera's aspect ratio; Cairn ran one
   model per engine, so 16:9 and 4:3 cameras on one NPU were not run together.
 - **Letterbox and the decode rules sit in the engine crates,** where the plan puts model
   handling. Each changed AP by more than the clamped 8-bit conversion did (0.3 to 0.5).
 - **The clamp belongs to the model-builds step.** That step names YOLOX; the outlier channels
   were found in YOLOv9-t and YOLOv9-s and not in YOLOv9-m, so the check is per model.
-- **"8-bit weights" for an NPU leaves the activation width open.** On the Qualcomm NPU the
-  width of the activations decided both speed and whether a model worked, model by model.
-- **YOLOX-nano as a default rung has three results against it, none from an NPU.** The plan
-  names nano, tiny and small. Nano failed at 8 bits on the Qualcomm side (the quantised file,
-  run on a CPU) and in the Rockchip simulator, and lost its detections in INT8 on x86.
+- **The activation width is part of the model build.** The plan chooses the widths of weights
+  and activations per target and model. On the Qualcomm NPU the width of the activations
+  decided both speed and whether a model worked, model by model.
+- **YOLOX-nano has three results against it, none from an NPU.** The plan builds nano, tiny and
+  small, and ships a size for a target only where it passes the accuracy check. Nano failed at 8
+  bits on the Qualcomm side (the quantised file, run on a CPU) and in the Rockchip simulator,
+  and lost its detections in INT8 on x86.
 - **Float on the CPU matches the plan.** The plan has the CPU run ONNX directly. Step 8's
   "quantise" gained nothing on the x86 CPU tried.
 - **A Green on the CPU ran one camera at 1.1 to 1.4 passes a second** with YOLOX-tiny, on most
-  of the board. The plan's estimate is one or two cameras "with a very small model", and it
-  says a Green detects on the CPU until Rockchip's kernel is there. The smallest model was
-  not measured, and detection only on motion was not measured as a budget.
-- **"The target or its simulator" was not equivalent on either chip.** Rockchip's simulator was
-  within 0.7 AP of the board on 500 images. The Qualcomm defect showed only on the NPU, and
-  the YOLOX-nano result for the RK3566 is a simulator result.
+  of the board. The plan cites this figure, leaves what the smallest model carries to be
+  measured, and says a Green detects on the CPU until Rockchip's kernel is there. The
+  smallest model was not measured, and detection only on motion was not measured as a budget.
+- **The target and its simulator were not equivalent on either chip.** The plan scores a model
+  on the target itself before release, and uses a simulator only in development. Rockchip's
+  simulator was within 0.7 AP of the board on 500 images. The Qualcomm defect showed only on
+  the NPU, and the YOLOX-nano result for the RK3566 is a simulator result.

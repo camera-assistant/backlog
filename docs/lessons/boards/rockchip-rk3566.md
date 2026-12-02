@@ -235,9 +235,11 @@ available memory was 2.43 GB at the lowest of 2.73 GB idle, at 33.8 °C
 - **The runtime reported errors only on its error output, and some calls returned success.**
   `Backend::run` takes a host tensor; Cairn checked its layout before the call.
 - **`Backend::sibling` is the runtime's duplicate call.** Cairn's budgets were measured at
-  `schedutil` with two or three contexts; the plan measures them again and records no governor.
+  `schedutil` with two or three contexts; the plan measures them again and records the governor
+  they were measured under.
 - **The clamp belongs to the model-builds step.** Without it YOLOv9-t and -s lost 2 to 9 AP.
-- **"The target or its simulator" gave different results here:** one graph the simulator
+- **The target and its simulator gave different results here,** and the plan scores on the
+  target itself before release: one graph the simulator
   reported as matching had wrong boxes on the board, and AP differed by up to 0.68.
 - **Shipping the runtime (open question 3) stays open.** `Board::artifacts` matches Cairn's
   fetch at first start. Cairn fetched it that way on an assumption that it may not be
