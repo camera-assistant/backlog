@@ -50,3 +50,7 @@ The findings were taken from Cairn's working notes, checked against the note eac
 and then checked again for any later experiment that changed the result. Where a later
 measurement replaced an earlier one, only the later one is here. Findings that rested on
 reasoning alone, or that were found by reading code and never seen running, were left out.
+
+Nothing in these pages is legal advice, and none of it was reviewed by a lawyer. Where a page
+mentions a licence, it reports what a developer read in a file or on a web page and the
+working assumption they took from it. That reading may be wrong or incomplete.

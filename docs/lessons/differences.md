@@ -75,11 +75,14 @@ Nothing here was tested on Camera Assistant. The plan statements are as they sta
 
 ## Not efficiencies, but they decide whether one can be used
 
-- **The MIT rewrite of YOLOv9.** Cairn's notes record its code as MIT and found no licence
-  statement for its weight files. The best accuracy and tracking figures in these pages are
-  from those models.
-- **Cairn's Qualcomm model ladder** includes three rungs from an AGPL model family, as optional
-  downloads. The plan's own model list excludes that family.
+- **Licence of the YOLOv9 rewrite's weight files: unknown to Cairn.** The repository Cairn
+  took these models from carries an MIT licence file. Cairn's developers looked for a
+  statement covering the published weight files, in the release page, the README and the
+  documentation, and found none. They did not establish what that means. The best accuracy and
+  tracking figures in these pages are from those models.
+- **Cairn's Qualcomm model ladder includes three rungs from another model family** whose model
+  card names AGPL-3.0 for code and weights, as a developer read it. They are optional
+  downloads. The plan's own model list leaves that family out.
 - **Sandboxing on Rockchip's kernel.** The plan runs each camera worker under seccomp and
   Landlock. Cairn's containers on that kernel ran with seccomp unconfined, and nothing was
   recorded about either.
