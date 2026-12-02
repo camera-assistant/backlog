@@ -100,7 +100,7 @@ plan:
 | **API** | WebSocket and HTTP, versioned schema | This plan |
 | **Camera registry** | Cameras, stream sources, credentials, recording mode | This plan |
 | **Main process** | The container's first process. Starts, watches and restarts the process supervisor and the core services | This plan |
-| **Process supervisor** | Starts, watches and restarts the camera workers; owns the shared WebRTC port; answers the control API and hands each consumer the pipe it reads | This plan |
+| **Process supervisor** | Starts, watches and restarts the camera workers; owns the shared WebRTC ports; answers the control API and hands each consumer the pipe it reads | This plan |
 | **Camera worker** | One process per camera: holds all connections of that camera, their rings and the live sessions of their viewers | This plan; RTSP ingest and the ring |
 | **Core services** | One process for the camera registry, the recorder's files and index, the storage manager, the event logic, playback, the API and the web interface. Starts, watches and restarts the detection modules and helper processes | This plan and the plans of those parts |
 
@@ -115,7 +115,7 @@ Assistant Supervisor.
   the process supervisor and the core services, watches both and starts either again. It opens no
   network port, takes no data from outside the server and has no async runtime.
 - The **process supervisor** starts and watches one **camera worker** per camera. It owns the
-  shared network port for WebRTC live view and passes each worker its sockets. It answers the
+  shared network ports for WebRTC live view and passes each worker its sockets. It answers the
   control API on a Unix socket and hands pipes over. It never reads video.
 - A **camera worker** holds all connections of one camera: the main stream, the substream, the
   talk-back channel and, for a Matter camera, its WebRTC session. It owns everything that touches
@@ -137,15 +137,17 @@ Assistant Supervisor.
 - **Media takes the shortest path.** A worker writes a recording or a live output into a pipe.
   The other end of the pipe goes to the process that consumes it: the recorder, the feed of a
   detection module, or the player's fallback stream, all in the core services. The process
-  supervisor hands the pipe over; it does not copy media. One exception is the shared WebRTC
-  port: it has one reader, the process supervisor's receive thread, which passes each datagram
-  that a viewer sends to the worker of its session. These are RTCP reports, connectivity checks
-  and talk-back audio. Video to viewers leaves the worker directly, and a WebRTC camera sends its
-  media to sockets of the worker's own.
+  supervisor hands the pipe over; it does not copy media. Live view has two exceptions. The
+  shared WebRTC ports have one reader, the process supervisor's receive thread, which passes
+  each datagram that a viewer sends to the worker of its session: RTCP reports, connectivity
+  checks and talk-back audio. And a viewer that is reached through a TURN relay over TCP or TLS
+  gets its packets through the process supervisor, which owns that connection, because a worker
+  may open TCP connections only to its camera. All other video to viewers leaves the worker
+  directly, and a WebRTC camera sends its media to sockets of the worker's own.
 - When a camera is changed or removed in the registry, its worker is stopped and started again
   with the new settings. Nothing else in the server holds a camera's connections.
-- **Watching and restart.** Every process is watched by the process that started it, with one
-  rule. The process sends a sign of life every second. Its parent ends it after 10 s of silence,
+- **Watching and restart.** Every process is watched by the process that started it. The
+  process sends a sign of life every second. Its parent ends it after 10 s of silence,
   and starts it again after an exit, a crash or that end, with a backoff that doubles from 0.5 s
   to 60 s. The backoff values are a constant in code, not a setting. A panic ends the process it
   happens in, and every restart is logged and reported to health.
@@ -176,8 +178,10 @@ Assistant Supervisor.
   they need, and what nobody asked for by then is closed.
 - **Helper processes.** Later parts run as separate processes: detection modules, and perhaps
   a thumbnail helper (see the recorder plan). The core services start them, watch them and
-  restart them with the same rules, because they are the ones that speak to a module and know
-  when it is wedged. A crash in a helper costs that helper's work, never a recording.
+  restart them, because they are the ones that speak to a module and know when it is wedged: a
+  helper with the rule above, a detection module with the deadlines and the back-off of the
+  detection plan. Modules and helpers end with the core services, as workers end with the
+  process supervisor, so a restart of the core services never leaves a second copy running. A crash in a helper costs that helper's work, never a recording.
 - **Memory.** Every process of the server turns transparent huge pages off for itself
   (`prctl` with `PR_SET_THP_DISABLE`) where the kernel allows it. A worker does this before its
   sandbox is applied, because its seccomp filter then allows `prctl` only for thread names. The
@@ -225,11 +229,11 @@ should have and lacks is a `warning` item with the reason. There is no setting f
 | A detection module hangs | Detections | Its health reports a hung call or stops arriving, and the core services kill and restart it (detection plan). |
 | The process supervisor crashes or hangs | Footage of every camera until it is back, and what the rings held | The main process ends it after 10 s without a sign of life and starts it again with a back-off. Its workers end with it. The core services stay up, connect to the control API again and hand it the streams again; health says so meanwhile. |
 | The core services crash or hang | The API and the web interface until they are back. Running recordings end, and footage is lost for the part of the restart that the rings do not hold. | The main process ends them after 10 s without a sign of life and starts them again with a back-off. The process supervisor keeps every worker, connection and ring, and the recorder starts again from what the rings hold. |
-| The main process crashes | Footage until the restart | The container exits, and its restart policy or the app watchdog starts the server again. |
+
 | A disk fills up | The oldest unprotected footage. New footage on that location, when nothing more can be deleted. | Emergency cleanup deletes the oldest unprotected footage. When only protected or open files are left, the recorder stops writing to that location and the rule for an unavailable primary applies. From the MVP, Home Assistant shows a repair (recorder plan, storage plan). |
 | A copy location goes offline | Nothing, unless retention on the primary deletes a file before it is copied. That copy is then missed. | Its copy queue waits until it is back. Health reports a missed copy (storage plan). |
 | Home Assistant restarts | Running recordings: nothing. Triggers that Home Assistant would have sent in that time, and the event clips they would have started. | The server does not depend on Home Assistant and keeps recording. The integration reconnects when Home Assistant is back. |
-| The server crashes | Footage until the restart | The container's restart policy or the app watchdog starts it again. The recorder recovers open files, and the index is rebuilt from the files if it is lost (recorder plan). |
+| The main process crashes, or the container is killed | Footage until the restart | The container exits, and its restart policy or the app watchdog starts the server again. The recorder recovers open files, and the index is rebuilt from the files if it is lost (recorder plan). |
 
 ### Camera registry
 
@@ -349,7 +353,8 @@ metrics. The core services are its only client. It is internal to the server: it
 message shape (`id` and `type`) and changes together with the server. It listens on that socket
 only, never on TCP, and a browser cannot reach it. For a recording or a live output it hands the
 read end of the worker's pipe to the core services (`SCM_RIGHTS`) and does not serve the bytes
-itself.
+itself. For the uploads of a Matter camera it makes a pipe in the other direction: the worker gets
+the read end and the core services the write end (Matter plan).
 
 **Schema as code.** The message types are Rust types with serde. A JSON Schema bundle is exported
 from them with `schemars`, for the API above as rocko does for its control API, so the Python
@@ -472,18 +477,20 @@ Proposed in this plan (to confirm in review):
 12. **A small main process starts the process supervisor and the core services; the core services
     start the detection modules.** The core services run in a process of their own and are the
     client of the control API on a Unix socket. Every process is watched by the process that
-    started it, with one rule. Reason: a panic ends a process, and the process that holds every
+    started it. Reason: a panic ends a process, and the process that holds every
     camera connection must not also run SQLite, storage and browser traffic. A crash in the core
     services leaves the camera connections and their rings standing. A process inherits the
     Landlock rules and the seccomp filter of the process that starts it and can only narrow them,
     so the process supervisor keeps its own sandbox, and every process that needs storage, device
     files or vendor libraries is started outside it.
 13. **Media takes the shortest path.** A consumer outside a worker reads the worker's pipe
-    directly; the process supervisor hands the pipe over and copies no media. The shared WebRTC
-    port is the one exception: the process supervisor's receive thread passes viewers' inbound
-    datagrams to their workers. Reason: a copy through the process supervisor costs memory and CPU
-    on a small box and puts media in the process that holds every camera connection. One shared port is what
-    browsers and the container need: one port to publish, for every viewer.
+    directly; the process supervisor hands the pipe over and copies no media. Live view has two
+    exceptions: the process supervisor's receive thread passes viewers' inbound datagrams on the
+    shared WebRTC ports to their workers, and it carries the packets of a viewer that is reached
+    through a TURN relay over TCP or TLS. Reason: a copy through the process supervisor costs
+    memory and CPU on a small box and puts media in the process that holds every camera
+    connection. The shared ports are what browsers and the container need: one UDP port and one
+    TCP port to publish, for every viewer.
 14. **The sandbox uses every layer the kernel offers and never stops the server from starting.**
     A missing layer is reported in health and in the log at start. It is never a setting and never
     a silent downgrade. Reason: the server must start on every supported box, including boards
@@ -553,7 +560,7 @@ Proposed in this plan (to confirm in review):
    commands, one result per command, a bounded queue per client, the schema bundle), with the
    message shape of decision 16. The core services reach the process supervisor as a client of
    the control API. From rocko: the control API's TCP listener with mutual TLS, switched on by
-   `--control-listen`, `CA_CONTROL_LISTEN` or `control_listen` in its config file, and the pairing
+   `--control-listen`, `CA_CONTROL_LISTEN` or `control.listen` in its config file, and the pairing
    command. This step removes that option and the pairing command, so the control API listens on
    its Unix socket only (decision 17).
 6. **[server] Authentication.** Users, password hashing, API tokens, ingress trust, signed media

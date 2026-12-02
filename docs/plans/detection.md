@@ -312,6 +312,8 @@ decoder returns no pictures, and health tells the person why.
 
 The core services restart a module that crashes, and kill and restart one that is `wedged` or
 whose `health` does not arrive in time. When a module keeps failing, the back-off grows steeply.
+A module ends when the core services end, so a restart of the core services never leaves a
+second module on the accelerator.
 Every restart opens new sessions on the accelerator, and a runtime can keep state of old sessions
 that only a reboot clears: Cairn's export tools for the QCS6490 class reboot the board after a
 fixed number of sessions for that reason. So a restart does not always bring an accelerator back.
@@ -607,8 +609,10 @@ Does not come along:
    recording; a test proves it.
 7. **[server] Feed the substream to a module.** The core services read a camera's substream from
    its worker's pipe, which the process supervisor hands over, and send it to the module as
-   access units with their stream epoch and capture time. Uses the main stream when a camera has
-   no substream and flags that in the camera's health. Never blocks ingest.
+   access units with their stream epoch and capture time. rocko's pipes carry fMP4; this step
+   adds a pipe output of the worker that carries the frames themselves, each with its stream
+   epoch, capture time and keyframe flag. Uses the main stream when a camera has no substream
+   and flags that in the camera's health. Never blocks ingest.
 8. **[CI / tooling] Model builds.** Export YOLOX nano, tiny and small to ONNX at square inputs and
    at 640×384, quantise with the widths of weights and activations chosen per target and model,
    compile per target, score each result on the target itself before release (a simulator only

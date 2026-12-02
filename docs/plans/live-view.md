@@ -211,9 +211,9 @@ every stream.
 
 ## Decisions
 
-1. **Live view of RTSP cameras comes from the camera's one connection, through its worker and its
-   ring.** Reason: one connection per camera serves every viewer, the recorder and detection, and
-   cameras with few stream slots keep recording.
+1. **Live view of RTSP cameras comes from the connections that the camera's worker holds, through
+   its rings.** Reason: one connection per stream serves every viewer, the recorder and detection,
+   and cameras with few stream slots keep recording.
 2. **WebRTC is the first transport.** Reason: it has the lowest delay, and it works away from home
    with Home Assistant's signalling and ICE servers, without video passing through Home
    Assistant.
