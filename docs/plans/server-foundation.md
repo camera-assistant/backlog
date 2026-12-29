@@ -342,7 +342,10 @@ pattern of the Matter Server, Z-Wave JS and Music Assistant.
 
 - media for playback (HLS playlists, segments, MP4, thumbnails; recorder plan);
 - `/health` for the Home Assistant app watchdog (see health);
-- the web interface's static files.
+- the web interface's files: the built files of one frontend release, read from a folder that the
+  server is pointed to. They hold code and styles and no data, so they are served without
+  sign-in; the sign-in page is one of them. Every route of the interface gets its entry page
+  (web interface plan, "Navigation and links").
 
 The Push AV upload endpoint for Matter cameras is a separate HTTPS listener with mutual TLS. It
 is owned by the Matter plan, not by this API.
@@ -377,8 +380,9 @@ own commands with the same framework and the same rules.
 
 ### Authentication
 
-The API and the web interface always require authentication. The server never needs, and
-never stores, credentials for Home Assistant.
+Commands, events and media always require authentication. Only the web interface's own files
+and `/health` are served without it; they hold no data. The server never needs, and never
+stores, credentials for Home Assistant.
 
 - **Users.** The server has its own users with a password (hashed with Argon2 or a similar
   password hash; to confirm in step 6). The first user is created on first start in the web
