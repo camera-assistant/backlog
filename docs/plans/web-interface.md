@@ -90,7 +90,7 @@ camera-assistant/frontend
 
 ### Navigation and links
 
-- One route per page and per object: `/cameras`, `/cameras/<id>`, `/events`, `/events/<id>`, `/settings`, `/health`.
+- One route per page and per object: `/cameras`, `/cameras/<id>`, `/events`, `/events/<id>`, `/settings`, `/status`. The Health page is at `/status`, because the server answers `/health` itself, for the watchdog. No route of the interface uses one of the server's own paths, such as `/ws`, `/health`, `/setup` and `/media/`.
 - A link to an event, or to a camera at a moment (`/cameras/<id>?t=<time>`), must keep working. Home Assistant will link to them from the camera view and from notifications later.
 - Routes are normal paths, not addresses behind a `#`. The server answers every route with the interface's entry page and writes a relative base address in it: the way from the requested route back to the root of the interface (`./` for `/cameras`, `../` for `/cameras/<id>`). Every address in the interface is relative to that base, so a link works on the server's own address and under a path prefix such as ingress, with no setting and no header to trust.
 
@@ -143,7 +143,7 @@ camera-assistant/frontend
 8. **[frontend] Settings (Needs UX Design).** Recording mode and pre-roll per camera, storage locations with their retention, the Matter Server address.
 9. **[frontend] Health.** Cameras, storage and the Matter Server connection.
 10. **[documentation] Docs.** A short guide to the interface in the project docs, with screenshots of made-up cameras.
-11. **[server] Serve the interface.** The public listener serves the files of one frontend release from a folder, without sign-in (server foundation plan, "The API"): a file when the path names one, the entry page with the relative base address for every other path whose last part has no file extension, and "not found" for the rest. The content security policy. Tests for a route at each depth, for a path prefix, and for a file that does not exist.
+11. **[server] Serve the interface.** The public listener serves the files of one frontend release from a folder, without sign-in (server foundation plan, "The API"). The server's own paths come first; then a file when the path names one, the entry page with the relative base address for every other path whose last part has no file extension, and "not found" for the rest. The content security policy. Tests for a route at each depth, for a path prefix, and for a file that does not exist.
 
 ## Order
 
