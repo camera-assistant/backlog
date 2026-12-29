@@ -38,7 +38,7 @@ Nothing here was tested on Camera Assistant. The plan statements are as they sta
 
 | The plan says | Cairn measured | Chapter |
 |---|---|---|
-| The `benchmark` message reports sustained passes a second for one model on a reference clip. | A budget from single-camera latency was 24 % under the measured limit for one model and about 4 % under for another. Budgets that held came from runs at rising camera counts. | [Using the NPU fully](using-the-npu.md) |
+| The `benchmark` message reports sustained passes a second for one model on a reference clip. | A budget from single-camera latency was about 19 % under the measured limit for one model and about 4 % under for another. Budgets that held came from runs at rising camera counts. | [Using the NPU fully](using-the-npu.md) |
 | The planner keeps the expected load "under a share of the measured capacity". | Past the engine's ceiling the total fell (75 passes a second at 18 cameras, 68 at 20) and cameras were served unevenly. | [Using the NPU fully](using-the-npu.md) |
 | "The expected load counts how often a camera has motion." | Every camera-count budget was measured with the motion gate off. | [Work not done](work-not-done.md) |
 | The planner budgets per pass. | The embedding's cost was per person: about 5 to 6 ms of NPU time each. | [Tracking](tracking.md) |

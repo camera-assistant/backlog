@@ -61,8 +61,8 @@ delivered rates.
 configured 5 a second used 28 to 32 % of a core each on 2560×1920 main streams and 10 to 12 %
 each on 640×480 substreams. At a configured 2 a second, 40 substream cameras used about 6 % of
 a core each and about 7 MB of memory each, and the limit moved to the inference engine. The
-board's hardware decoder served four 5 MP streams; at six and eight streams the extra sessions
-delivered nothing. These runs had no recording and no tracker, and predate a change to the
+board's hardware decoder served four 5 MP streams; at six streams three delivered, and at eight
+four. These runs had no recording and no tracker, and predate a change to the
 inference runtime's threading, so the per-camera CPU figure may not describe a later build.
 
 ## The motion gate
@@ -128,7 +128,7 @@ equality of detections with the gate on and off. Thinned decoding on a hardware 
   the reference implementation. It reads the scaled frame, as step 5 of the chain does, so its
   thumbnail takes the shape of each `Board`'s resize rule.
 - **Its defaults and its output do not match the plans yet.** The plan has no settings and
-  tunes constants on reference clips; Cairn's defaults were run against two quiet scenes and
+  does not say how the motion check's constants are set; Cairn's defaults were run against two quiet scenes and
   registered nothing on the distant one. The `motion` message and `set_mode` name a changed
   area and motion zones; the gate reports one share for the whole thumbnail and has no zones.
 - **The contract needs to tell "skipped" from "found nothing".** The `detections` message has

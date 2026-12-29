@@ -39,7 +39,7 @@ budgets are arithmetic on a single-camera latency, and that latency read between
 `performance` governor for the rate. Each rate is a single two-minute run, so none is a budget
 in the sense above. AP is the 8-bit build in the simulator.
 
-| Model and input | COCO AP | NPU ms per pass | Highest rate with no lost sample, 2 cameras |
+| Model and input | COCO AP | ms per pass | Highest rate with no lost sample, 2 cameras |
 |---|---|---|---|
 | YOLOX-s 640 | not scored here | 81.9 | 4.1 a second each |
 | YOLOv9-t 640 | 37.9 | 43.4 | 9.65 (the clip's limit) |

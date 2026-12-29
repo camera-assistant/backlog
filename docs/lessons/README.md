@@ -40,10 +40,10 @@ runtime behaviour, the conversion recipe for that chip) are in the board pages:
 | Giving the decoder only the frames to be analysed | Person recall 0.42 and 0.30, with no decoder error | Carries over: the contract sends every access unit |
 | A motion gate on a still scene | 57 to 73 % of model passes skipped; none on a busy scene | Carries over inside the module; its defaults and its output do not match the plans yet |
 | Detecting on the substream | 10 to 12 % of a core per camera against 28 to 32 % on a 5 MP stream, software decode | Carries over; the two streams' clocks are separate |
-| Hardware decode | About 2 % of a core against 10 to 20 % in software (QCS6490) | Carries over inside `DecodeStage`; on a Green it depends on Rockchip's kernel |
+| Hardware decode | About 2 % of a core for two streams against 10 % and 20 % each in software (QCS6490) | Carries over inside `DecodeStage`; on a Green it depends on Rockchip's kernel |
 | Scaling next to the decoder instead of on the CPU | About 10.7 ms against 49 to 51 ms a frame (QCS6490); 4.7 to 10 ms on the RK3566's scaler | Carries over: decode and scale are one stage in one process |
 | Reading model outputs as 8-bit integers | Fetch and decode 7.4 + 2.5 ms → 0.1 + 1.5 ms a pass (RK3566) | Fits inside `Backend`, with one addition |
-| Three NPU contexts instead of one | Cameras held went from 4 to 6 and from 9 to 13 (RK3566) | Carries over: `Backend::sibling` |
+| Three NPU contexts instead of one | Cameras held went from 4 to 6, and from 9 to 13 with two contexts (RK3566) | Carries over: `Backend::sibling` |
 | A 640×384 input for 16:9 cameras | 37 to 40 % less NPU time; person AP50 50.6 against 50.7 | Needs width and height through `Board` and `DecodeStage` |
 | Clamping outlier channels before 8-bit conversion | YOLOv9-t 34.4–36.3 → 37.7–37.9 AP, float 38.2 | Belongs to the model-builds step |
 | Tracker motion changes at low frame rates | +3 points, no extra hardware | Carries over: arithmetic on boxes and timestamps |
@@ -55,7 +55,8 @@ runtime behaviour, the conversion recipe for that chip) are in the board pages:
 The findings were taken from Cairn's working notes, checked against the note each one cites,
 and then checked again for any later experiment that changed the result. Where a later
 measurement replaced an earlier one, only the later one is here. Findings that rested on
-reasoning alone, or that were found by reading code and never seen running, were left out.
+reasoning alone, or that were found by reading code and never seen running, were left out,
+except two settings in [What silently undoes a saving](silent-failures.md), which say so.
 
 Nothing in these pages is legal advice, and none of it was reviewed by a lawyer. Where a page
 mentions a licence, it reports what a developer read in a file or on a web page and the
