@@ -97,17 +97,20 @@ output on the RK3566.
 - **Scaling next to the decoder carries over.** Decode and scale are one stage
   (`DecodeStage`) in the detection module, and a frame can stay on the device
   (`Frame::Device`). Nothing crosses a process between decoder and scaler.
-- **Handing the scaler's buffer to the NPU is open question 13.** `Backend::run` takes a
-  tensor in host memory. The measured saving of the other route is about 1 ms a sample.
-- **8-bit outputs fit inside `Backend`, with one addition.** The plan covers the input side
-  only. Boxes are decoded in the engine crates, so the integers and their scale have to reach
-  that decoder.
+- **Handing the scaler's buffer to the NPU stays inside a backend.** `Backend::run` takes a
+  tensor in host memory, and a backend may keep a path for device buffers inside itself
+  (decision 15 of the detection plan). The measured saving of that route is about 1 ms a sample.
+- **8-bit outputs fit inside `Backend` as its own path.** The trait gives outputs as floats; a
+  backend may read 8-bit codes inside itself, checked per model (decision 15). Boxes are
+  decoded from floats in the engine crates, so the faster decode from integers does not carry
+  over through the trait.
 - **8-bit input is a choice per `Backend`.** It was slower on one NPU and faster on CPUs, so
   it does not carry as one rule for all modules.
-- **The offset between streams needs a place in the plans.** The main stream and the
-  substream are separate camera workers, and each stamps its own capture times. Detections
-  carry the substream's time; recordings and the wall clock in each fragment come from the
-  main stream. No plan defines an offset between them (see
+- **The offset between streams rests on sender reports.** One camera worker holds both
+  streams. Detections carry the substream's time; recordings and the wall clock in each
+  fragment come from the main stream. The worker maps both streams to one timeline where their
+  sender reports show one clock, and applies no offset between them where they do not. Sender
+  reports cannot show a delay picked up before they are made, for example in a bridge (see
   [ingest](../plans/rtsp-ingest-and-ring.md), "Timing").
 - **A still from the detection frame is open.** No process outside a detection module has a
   decoder, and the contract has no message that returns a picture. The

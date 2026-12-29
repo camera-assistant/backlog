@@ -117,18 +117,18 @@ mainline kernel's decoder drivers on the RK3566. Any Intel or NVIDIA decoder.
   Its software figures there are one thread, one run, with nothing else loading the board.
 - **A missing decoder that says so carries over.** `decode_stage` returns a refusal with a
   reason and the module host reports it. The Intel step's fall-back to software is reported in
-  `stats`.
-- **"Opened but no pictures" needs a signal.** `health` in the plan watches the time of model
-  passes and the age of an outstanding call. A session that returns at once with nothing
-  trips neither. `stats` carries frames decoded per stream; nothing in the plans acts on a
-  count that stays at zero. `probe_result` lists decoders by codec and maximum size, not by
-  number of sessions.
+  `health` as a state of that stream.
+- **"Opened but no pictures" has a signal.** `health` in the plan reports a stream whose
+  decoder took a set number of access units, a keyframe among them, and returned no picture,
+  and the planner plans without that stream. `probe_result` lists decoders by codec and
+  maximum size, not by number of sessions.
 - **Parameter sets at open carry over.** The camera worker's code from rocko puts parameter
   sets in the stream before every keyframe, and `open_stream` carries codec parameters. A V4L2
   decode stage has what Cairn's lacked at open. The plan lists decoding for the Qualcomm
   module as to be settled.
-- **Open order at a cold start needs a decision in the module host.** The plans do not say
-  whether a stream's open waits for the model load. Under the plan, a call past its deadline
+- **Open order at a cold start is set in the module host.** A decoder open never waits behind
+  a model load, a model load has a deadline of its own, and a stream's deadlines start once its
+  decoder is open and its model loaded. Under the plan, a call past its deadline
   makes the whole module `wedged` and the server restarts it. In Cairn the same timeout
   restarted one camera.
 - **The Intel and NVIDIA decode paths are untested code.** The plan names Quick Sync or VAAPI
