@@ -309,21 +309,21 @@ The RTSP client and the fMP4 writer come from rocko. The audio encoder is open.
   stream, periodic intra refresh (which this plan does not take as a keyframe, decision 12),
   UDP, and `rtsps`. Fallback option for odd cameras: an FFmpeg process as a bridge
   (as Cairn does by default).
-  The [camera notes](https://github.com/camera-assistant/camera-assistant/blob/459223acd3f3f184ce49953dd8de41c91611ed14/docs/camera-notes.md)
+  The [camera notes](https://github.com/camera-assistant/camera-assistant/blob/a907c51f2798127cc8aed0b88e69d173fe5efca2/docs/camera-notes.md)
   cover all five sample streams over TCP and UDP. The source follows the H.264 resolution
   changes in one session. The SPS changes and the PPS stays the same. The longest keyframe
   interval is 10 seconds. All video gaps stay below 5 seconds and all complete video groups
   fit within 8 MiB. No sample needs a bridge. A simulated camera covers `rtsps`.
   An RTSP endpoint with an EvoStream server delivers H.264 and AAC-LC on both streams
   over TCP and UDP without a bridge. Its longest observed video gap was 161 ms, its
-  largest complete video group was 759,807 bytes and its longest IDR gap was 5.020 seconds.
+  largest complete video group was 759,807 bytes and its longest wait for an IDR was 5.020 seconds.
   Read-only queries on the Reolink Video Doorbell WiFi confirmed configurable GOP
   ranges of 1–2 seconds on the main stream and 1–4 seconds on the substream.
   At the configured frame rates the main stream sends an IDR every two seconds
   and the substream every four seconds. Both intervals span 40 frames.
   The Reolink main stream delivers 2560×1920 H.264 and AAC-LC directly over TCP and
   UDP at about 20 fps with 40 frames between IDRs. The longest video gap was 893 ms,
-  the longest IDR gap was 2.266 seconds and the largest complete video group was
+  the longest wait for an IDR was 2.266 seconds and the largest complete video group was
   1,085,376 bytes.
   The direct Reolink substream delivers H.264 and AAC-LC over TCP. The first observer
   could count time after disconnection as silence. A repeat with source exit tracking
@@ -332,9 +332,9 @@ The RTSP client and the fMP4 writer come from rocko. The audio encoder is open.
   The source received the first RTP packet 195 ms and 850 ms after PLAY respectively.
   Separate loopback tests delivered changing H.264 PPS values on both transports.
   The source flags recovery-only pictures as keyframes, which step 3 addresses.
-  A synthetic 310-frame group at 5 fps crossed the proposed 60-second keyframe
-  limit while video kept arriving. The limit still needs evidence from cameras
-  with long intervals.
+  In a synthetic test with 310-frame groups at 5 fps, the longest stretch without
+  an IDR exceeded 60 seconds while video kept arriving. The proposed limit still needs
+  evidence from cameras with long intervals.
 - **fMP4 writing**: rocko's muxer (`ca-mux`, on the `mp4-atom` crate), changed where it differs
   from the fragment format above (steps 4 and 5).
 - **G.711 conversion**: decoding G.711 is a lookup table and needs no library. rocko's code
