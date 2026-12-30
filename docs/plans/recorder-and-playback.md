@@ -330,7 +330,9 @@ playlist covers one track:
 
 - `EXT-X-PLAYLIST-TYPE:VOD` and `EXT-X-ENDLIST` for footage that is finished;
   `EXT-X-PLAYLIST-TYPE:EVENT` without `EXT-X-ENDLIST` for an event that is still open, so a
-  player can follow it.
+  player can follow it. The multivariant playlist of such an event carries
+  `EXT-X-START:TIME-OFFSET=0`, so a player starts at the beginning of the event and not near
+  its end.
 - For each segment file of the track: `EXT-X-MAP` with the file's address and the byte range
   of its init segment, and `EXT-X-PROGRAM-DATE-TIME` with its wall-clock start.
 - For each fragment of the file: `EXTINF` with its duration and `EXT-X-BYTERANGE` with its size
