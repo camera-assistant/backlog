@@ -309,7 +309,7 @@ The RTSP client and the fMP4 writer come from rocko. The audio encoder is open.
   stream, periodic intra refresh (which this plan does not take as a keyframe, decision 12),
   UDP, and `rtsps`. Fallback option for odd cameras: an FFmpeg process as a bridge
   (as Cairn does by default).
-  The [camera notes](https://github.com/camera-assistant/camera-assistant/blob/a907c51f2798127cc8aed0b88e69d173fe5efca2/docs/camera-notes.md)
+  The [camera notes](https://github.com/camera-assistant/camera-assistant/blob/b8e2877bf0230d60926f97b563a65fa27f0610fb/docs/camera-notes.md)
   cover all five sample streams over TCP and UDP. The source follows the H.264 resolution
   changes in one session. The SPS changes and the PPS stays the same. The longest keyframe
   interval is 10 seconds. All video gaps stay below 5 seconds and all complete video groups
