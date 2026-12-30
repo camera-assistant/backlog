@@ -90,7 +90,7 @@ camera-assistant/frontend
 
 ### Navigation and links
 
-- One route per page and per object: `/cameras`, `/cameras/<id>`, `/events`, `/events/<id>`, `/settings`, `/status`. The Health page is at `/status`, because the server answers `/health` itself, for the watchdog. No route of the interface uses one of the server's own paths, such as `/ws`, `/health`, `/setup` and `/media/`.
+- One route per page and per object: `/cameras`, `/cameras/<id>`, `/events`, `/events/<id>`, `/settings`, `/status`. The Health page is at `/status`, because the server answers `/health` itself, for the watchdog. No route of the interface uses one of the server's own paths: `/ws`, `/health`, `/setup`, `/media/` and `/v0/`.
 - A link to an event, or to a camera at a moment (`/cameras/<id>?t=<time>`), must keep working. Home Assistant will link to them from the camera view and from notifications later.
 - Routes are normal paths, not addresses behind a `#`. The server answers every route with the interface's entry page and writes a relative base address in it: the way from the requested route back to the root of the interface (`./` for `/cameras`, `../` for `/cameras/<id>`). Every address in the interface is relative to that base, so a link works on the server's own address and under a path prefix such as ingress, with no setting and no header to trust.
 
@@ -98,10 +98,11 @@ camera-assistant/frontend
 
 - The interface signs in over the WebSocket, with the first command after the server's greeting.
 - Inside Home Assistant, ingress signs the user in. The interface asks nothing and stores nothing.
+- The interface cannot see where it runs. Without a stored token it first signs in without credentials, which the server accepts only through ingress, and it shows the sign-in page when the server refuses that.
 - On the server's own address the interface shows a sign-in page that asks for the user name and the password. After a sign-in with a password it creates an API token named after the browser, keeps the token in the browser's storage and signs in with it from then on. The password is never stored.
 - Signing out revokes that token and removes it from the browser. A token that the server refuses is removed too, and the sign-in page is shown.
 - The interface loads no script from another address than the server's, and the server says so in a content security policy. That keeps the token in the browser's storage out of reach of foreign scripts.
-- While the server has no user, the interface shows the page that creates the first user in place of the sign-in page (open question 1).
+- The server has a page of its own that creates the first user, `/setup`. It answers only on the machine itself or through ingress, and only while there is no user. The interface asks for that page before it shows the sign-in form, and offers it in place of the form when it answers (open question 1).
 
 ### The player (`packages/components`)
 
@@ -143,7 +144,7 @@ camera-assistant/frontend
 8. **[frontend] Settings (Needs UX Design).** Recording mode and pre-roll per camera, storage locations with their retention, the Matter Server address.
 9. **[frontend] Health.** Cameras, storage and the Matter Server connection.
 10. **[documentation] Docs.** A short guide to the interface in the project docs, with screenshots of made-up cameras.
-11. **[server] Serve the interface.** The public listener serves the files of one frontend release from a folder, without sign-in (server foundation plan, "The API"). The server's own paths come first; then a file when the path names one, the entry page with the relative base address for every other path whose last part has no file extension, and "not found" for the rest. The content security policy. Tests for a route at each depth, for a path prefix, and for a file that does not exist.
+11. **[server] Serve the interface.** The public listener serves the files of one frontend release from a folder, without sign-in (server foundation plan, "The API"). The server's own paths come first; then a file when the path names one, the entry page with the relative base address for every other path whose last part has no file extension, and "not found" for the rest. The content security policy. The limits of the public listener (the requests on one connection, the time a connection may take, the number of connections at once) are set for a page that loads all its files at once, also over a slow connection. Tests for a route at each depth, for a path prefix, for a request through ingress, and for a file that does not exist.
 
 ## Order
 
@@ -156,12 +157,13 @@ camera-assistant/frontend
 
 ## Open questions
 
-1. **First start.** The server foundation plan creates the first user on first start in this interface. Open: how the interface hands the new user to the server (a command before sign-in, or an HTTP request), from where that is allowed, and how a server in a container gets its first user when no browser runs on the server itself.
+1. **First start.** The server creates the first user on its own page, `/setup`, which answers only on the machine itself or through ingress. Open: whether the interface gets a first-start page of its own in its place (with a command before sign-in or an HTTP request) or keeps linking to it; how the interface learns that a server has no user when `/setup` does not answer its address, where the server refuses a sign-in as it refuses a wrong password; and how a server in a container gets its first user when no browser runs on the server itself.
 2. **Video through ingress.** Ingress streams every response through Home Assistant Core. Should the player load video straight from the app's own address when the browser can reach it, and fall back to ingress otherwise? This is the same question as remote playback in the Home Assistant integration plan.
 3. **Home Assistant's own components.** The interface uses Web Awesome, the library under them. Open: whether to also reuse Home Assistant's own components, such as its pickers and dialogs. They are not published as a separate package today, as far as we know; to check with the Frontend maintainers.
 4. **Theme inside Home Assistant.** How does the panel get the user's theme: through ingress from the page around it, or from the integration that registers the panel? Decided with the panel in the MVP, but the CSS custom properties are named for it now.
 5. **The component prefix and package names**, for example `ca-` and `@camera-assistant/components`. They follow the project's final name.
 6. **Translations.** Which platform the community uses to translate, and when to start.
+7. **Tokens that are left behind.** Every sign-in with a password makes a token. It stays on the server when the browser's storage is cleared or the device is gone, the server keeps a limited number of tokens, and a token has no date and never expires. Open: where a user removes old tokens, how they tell which ones are old, and what the interface does when the server has no room for another. Proposal: Settings lists the tokens with the date each was made and last used, and removes one; a token of the interface expires when it is not used for a long time; without room for a token the interface says so, and the user stays signed in until the page closes. The dates and the expiry change the server's schema.
 
 ## Later, and what this must not block
 

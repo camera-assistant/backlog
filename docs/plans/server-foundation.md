@@ -380,9 +380,10 @@ own commands with the same framework and the same rules.
 
 ### Authentication
 
-Commands, events and media always require authentication. Only the web interface's own files
-and `/health` are served without it; they hold no data. The server never needs, and never
-stores, credentials for Home Assistant.
+Commands, events and media always require authentication. Without it the server answers only
+`/health`, the web interface's own files, the greeting of the WebSocket with the server's id
+and versions, and the page that creates the first user while there is none. None of them holds
+camera data. The server never needs, and never stores, credentials for Home Assistant.
 
 - **Users.** The server has its own users with a password (hashed with Argon2 or a similar
   password hash; to confirm in step 6). The first user is created on first start in the web
