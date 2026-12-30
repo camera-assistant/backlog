@@ -317,10 +317,10 @@ The RTSP client and the fMP4 writer come from rocko. The audio encoder is open.
   An RTSP endpoint with an EvoStream server delivers H.264 and AAC-LC on both streams
   over TCP and UDP without a bridge. Its longest observed video gap was 161 ms, its
   largest complete video group was 759,807 bytes and its longest IDR gap was 5.020 seconds.
-  The direct Reolink substream delivers H.264 and AAC-LC over TCP but stalled during
-  observation. The longest video gap was 78.933 seconds and the longest window without
-  an IDR was 120.711 seconds. UDP timed out. The stall prevents using that window to
-  judge the 60-second limit for streams where video keeps arriving without keyframes.
+  The direct Reolink substream delivers H.264 and AAC-LC over TCP. The first observer
+  could count time after disconnection as silence. A repeat with source exit tracking
+  and a separate FFmpeg run showed no gaps over one second after startup. UDP timed out.
+  The 60-second limit still needs evidence from cameras with long keyframe intervals.
 - **fMP4 writing**: rocko's muxer (`ca-mux`, on the `mp4-atom` crate), changed where it differs
   from the fragment format above (steps 4 and 5).
 - **G.711 conversion**: decoding G.711 is a lookup table and needs no library. rocko's code
