@@ -316,9 +316,10 @@ answers with the addresses a client can use and when they expire:
 {"hls": "media/….m3u8?exp=…&sig=…", "mp4": "media/….mp4?exp=…&sig=…", "expires": …}
 ```
 
-The addresses are below the server's `/media/` and have no leading `/`: a client resolves them
-against the address it reached the server on, so they also work under a path prefix such as
-ingress.
+The addresses are below the server's `/media/` and have no leading `/`. A client resolves them
+against the server's root as it reaches the server, with its path prefix and a closing `/`
+(`https://host/prefix/`), not against the address of a page or of the WebSocket. So they also
+work under a path prefix such as ingress.
 
 The Home Assistant integration turns this into a playback handle for the Media browser (its
 own plan).
