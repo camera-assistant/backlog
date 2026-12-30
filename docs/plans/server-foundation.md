@@ -400,6 +400,10 @@ never stores, credentials for Home Assistant.
   interface.
 - **Tokens.** A user can create long-lived API tokens. The Home Assistant integration uses one.
   The server stores only a hash of each token.
+- **Sign-in attempts.** Attempts with a password are limited per address and in total. An
+  attempt over the limit is refused with an error code of its own and the seconds to wait, so a
+  client can tell it from a wrong password. Over the limit in total the seconds are the
+  earliest moment, not a promise, because other addresses use the same room.
 - **Ingress.** On Home Assistant OS the web interface is shown as a panel through Supervisor
   ingress. Requests that come from the Supervisor's ingress proxy carry the Home Assistant
   user; the server trusts them only from the ingress source address, and maps them to an
@@ -409,10 +413,6 @@ never stores, credentials for Home Assistant.
   `secrets.json`). The recorder plan says which paths use it.
 - The WebSocket accepts the token in the first message after server info (`auth/login` with a
   token or a user and password). Nothing else is accepted before that.
-- **Sign-in attempts.** Attempts with a password are limited per address and in total. An
-  attempt over the limit is refused with an error code of its own and the seconds to wait, so a
-  client can tell it from a wrong password. Over the limit in total the seconds are the
-  earliest moment, not a promise, because other addresses use the same room.
 - **The control socket.** The control API on the Unix socket accepts only a peer with an allowed
   user id, and its folder is private to the server. It is never published outside the container,
   and the control API has no other listener.
