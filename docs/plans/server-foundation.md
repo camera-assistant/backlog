@@ -265,11 +265,18 @@ Rules:
 - The API returns a stream address without its path and query, because a camera can carry a
   secret there too. A record says whether credentials are saved (`authenticated`), never what
   they are.
-- `cameras/update` names only the fields it changes. What it leaves out stays as saved, the
-  hidden part of an address and the credentials included, so a client can rename a camera
-  without knowing either.
-- A refused camera names the field and the rule it breaks, as fixed strings in the schema and
-  without the address, so a client can show its own text at the right field.
+- `cameras/update` names only the fields it changes, and that is its only shape. What it leaves
+  out stays as saved, the hidden part of an address and the credentials included. So a client
+  can rename a camera without knowing either, and two clients that each change another field
+  do not write over each other.
+- Saved credentials only go where they went before. A change that gives an address another
+  scheme, host or port than the saved addresses have names the credentials again, or it is
+  refused.
+- A refused camera names the rule it breaks, as a fixed string in the schema and without the
+  address, and the field when the rule is about one field, so a client can show its own text in
+  the right place. A rule about several fields or about all cameras together names no field:
+  the number of streams, an address that another camera uses, an address that is too long with
+  its credentials.
 - A camera with `owner: home_assistant` refuses changes from other clients, except for the
   settings that the app's own interface manages in the Preview (recording mode, streams and
   pre-roll).
@@ -404,7 +411,8 @@ never stores, credentials for Home Assistant.
   token or a user and password). Nothing else is accepted before that.
 - **Sign-in attempts.** Attempts with a password are limited per address and in total. An
   attempt over the limit is refused with an error code of its own and the seconds to wait, so a
-  client can tell it from a wrong password.
+  client can tell it from a wrong password. Over the limit in total the seconds are the
+  earliest moment, not a promise, because other addresses use the same room.
 - **The control socket.** The control API on the Unix socket accepts only a peer with an allowed
   user id, and its folder is private to the server. It is never published outside the container,
   and the control API has no other listener.
@@ -586,9 +594,10 @@ Proposed in this plan (to confirm in review):
 9. **[documentation] API reference.** A page generated from the schema export, with an example
    session (connect, authenticate, list cameras, subscribe).
 10. **[server] Camera changes and refusals for the web interface.** The saved-credentials flag on
-    the camera record; a change that names only the fields it changes; the field and the rule in
-    the error of a refused camera; the error code and the waiting time of a sign-in over the
-    limit. The schema and its tests.
+    the camera record; a change that names only the fields it changes as the only shape of
+    `cameras/update`, with the rule for saved credentials and another scheme, host or port; the
+    rule, and the field where there is one, in the error of a refused camera; the error code and
+    the waiting time of a sign-in over the limit. The schema and its tests.
 
 ## Order
 
