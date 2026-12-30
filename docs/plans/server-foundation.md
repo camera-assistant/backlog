@@ -397,8 +397,9 @@ camera data. The server never needs, and never stores, credentials for Home Assi
 - **Media links.** A video player cannot always send a header. Playback links therefore carry
   a short-lived signature (HMAC over the path and an expiry time, with the key in
   `secrets.json`). The recorder plan says which paths use it.
-- The WebSocket accepts the token in the first message after server info (`auth/login` with a
-  token or a user and password). Nothing else is accepted before that.
+- The WebSocket accepts the sign-in in the first message after server info: `auth/login` with a
+  token, with a user and password, or with neither. The server accepts the last only through
+  ingress and refuses it from every other address. Nothing else is accepted before that.
 - **The control socket.** The control API on the Unix socket accepts only a peer with an allowed
   user id, and its folder is private to the server. It is never published outside the container,
   and the control API has no other listener.
