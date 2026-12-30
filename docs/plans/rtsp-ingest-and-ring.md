@@ -319,7 +319,9 @@ The RTSP client and the fMP4 writer come from rocko. The audio encoder is open.
   largest complete video group was 759,807 bytes and its longest IDR gap was 5.020 seconds.
   The direct Reolink substream delivers H.264 and AAC-LC over TCP. The first observer
   could count time after disconnection as silence. A repeat with source exit tracking
-  and a separate FFmpeg run showed no gaps over one second after startup. UDP timed out.
+  and a separate FFmpeg run showed no gaps over one second after startup. An initial
+  UDP timeout did not recur in two source runs or an independent UDP-only FFmpeg run.
+  The source received the first RTP packet 195 ms and 850 ms after PLAY respectively.
   The 60-second limit still needs evidence from cameras with long keyframe intervals.
 - **fMP4 writing**: rocko's muxer (`ca-mux`, on the `mp4-atom` crate), changed where it differs
   from the fragment format above (steps 4 and 5).
