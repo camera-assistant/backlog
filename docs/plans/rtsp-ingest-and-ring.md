@@ -309,7 +309,7 @@ The RTSP client and the fMP4 writer come from rocko. The audio encoder is open.
   stream, periodic intra refresh (which this plan does not take as a keyframe, decision 12),
   UDP, and `rtsps`. Fallback option for odd cameras: an FFmpeg process as a bridge
   (as Cairn does by default).
-  The [camera notes](https://github.com/camera-assistant/camera-assistant/blob/main/docs/camera-notes.md)
+  The [camera notes](https://github.com/camera-assistant/camera-assistant/blob/459223acd3f3f184ce49953dd8de41c91611ed14/docs/camera-notes.md)
   cover all five sample streams over TCP and UDP. The source follows the H.264 resolution
   changes in one session. The SPS changes and the PPS stays the same. The longest keyframe
   interval is 10 seconds. All video gaps stay below 5 seconds and all complete video groups
@@ -317,7 +317,8 @@ The RTSP client and the fMP4 writer come from rocko. The audio encoder is open.
   An RTSP endpoint with an EvoStream server delivers H.264 and AAC-LC on both streams
   over TCP and UDP without a bridge. Its longest observed video gap was 161 ms, its
   largest complete video group was 759,807 bytes and its longest IDR gap was 5.020 seconds.
-  The Reolink Video Doorbell WiFi exposes a configurable GOP on both streams.
+  Read-only queries on the Reolink Video Doorbell WiFi confirmed configurable GOP
+  ranges of 1–2 seconds on the main stream and 1–4 seconds on the substream.
   At the configured frame rates the main stream sends an IDR every two seconds
   and the substream every four seconds. Both intervals span 40 frames.
   The Reolink main stream delivers 2560×1920 H.264 and AAC-LC directly over TCP and
