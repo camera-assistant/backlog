@@ -262,6 +262,14 @@ Rules:
   credentials from an address on input and stores them in `credentials`.
 - The API never returns a password or an address with a password in it, also not in errors or
   logs.
+- The API returns a stream address without its path and query, because a camera can carry a
+  secret there too. A record says whether credentials are saved (`authenticated`), never what
+  they are.
+- `cameras/update` names only the fields it changes. What it leaves out stays as saved, the
+  hidden part of an address and the credentials included, so a client can rename a camera
+  without knowing either.
+- A refused camera names the field and the rule it breaks, as fixed strings in the schema and
+  without the address, so a client can show its own text at the right field.
 - A camera with `owner: home_assistant` refuses changes from other clients, except for the
   settings that the app's own interface manages in the Preview (recording mode, streams and
   pre-roll).
@@ -394,6 +402,9 @@ never stores, credentials for Home Assistant.
   `secrets.json`). The recorder plan says which paths use it.
 - The WebSocket accepts the token in the first message after server info (`auth/login` with a
   token or a user and password). Nothing else is accepted before that.
+- **Sign-in attempts.** Attempts with a password are limited per address and in total. An
+  attempt over the limit is refused with an error code of its own and the seconds to wait, so a
+  client can tell it from a wrong password.
 - **The control socket.** The control API on the Unix socket accepts only a peer with an allowed
   user id, and its folder is private to the server. It is never published outside the container,
   and the control API has no other listener.
@@ -574,12 +585,17 @@ Proposed in this plan (to confirm in review):
    step adds levels at run time and `logs/get`.
 9. **[documentation] API reference.** A page generated from the schema export, with an example
    session (connect, authenticate, list cameras, subscribe).
+10. **[server] Camera changes and refusals for the web interface.** The saved-credentials flag on
+    the camera record; a change that names only the fields it changes; the field and the rule in
+    the error of a refused camera; the error code and the waiting time of a sign-in over the
+    limit. The schema and its tests.
 
 ## Order
 
 Step 1 needs the workspace of the project setup plan. Steps 1 and 2 come first. Step 3 follows step 1. Step 4 needs steps 2 and 3. Step 5 needs
 step 1 and can run next to steps 3 and 4; the camera commands land once step 4 is in. Step 6
 needs step 5. Steps 7 and 8 need only step 1 and can start at any time. Step 9 needs step 5.
+Step 10 needs steps 4 to 6.
 
 The other plans can start their own work as soon as steps 1 and 2 are in: ingest and the
 ring need the process supervisor; the recorder and the storage manager need the config store and

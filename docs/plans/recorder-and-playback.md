@@ -313,8 +313,12 @@ foundation plan, "Media links"), so a player can fetch it without a header.
 answers with the addresses a client can use and when they expire:
 
 ```json
-{"hls": "/api/playback/….m3u8?exp=…&sig=…", "mp4": "/api/download/….mp4?exp=…&sig=…", "expires": …}
+{"hls": "media/….m3u8?exp=…&sig=…", "mp4": "media/….mp4?exp=…&sig=…", "expires": …}
 ```
+
+The addresses are below the server's `/media/` and have no leading `/`: a client resolves them
+against the address it reached the server on, so they also work under a path prefix such as
+ingress.
 
 The Home Assistant integration turns this into a playback handle for the Media browser (its
 own plan).
