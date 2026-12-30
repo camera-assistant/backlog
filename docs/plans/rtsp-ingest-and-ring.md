@@ -314,11 +314,11 @@ The RTSP client and the fMP4 writer come from rocko. The audio encoder is open.
   changes in one session. The SPS changes and the PPS stays the same. The longest keyframe
   interval is 10 seconds. All video gaps stay below 5 seconds and all complete video groups
   fit within 8 MiB. No sample needs a bridge. A simulated camera covers `rtsps`.
-  One real camera with an EvoStream server delivers H.264 and AAC-LC on both streams
+  A contributor-identified Reolink camera delivers H.264 and AAC-LC on both streams
   over TCP and UDP without a bridge. Its longest observed video gap was 161 ms, its
   largest complete video group was 759,807 bytes and its longest IDR gap was 5.020 seconds.
-  A Reolink substream was unreachable. The 60-second limit still needs evidence from
-  cameras with longer intervals or periodic intra refresh.
+  A separate saved endpoint was unreachable before RTSP negotiation. The 60-second
+  limit still needs evidence from cameras with longer intervals or periodic intra refresh.
 - **fMP4 writing**: rocko's muxer (`ca-mux`, on the `mp4-atom` crate), changed where it differs
   from the fragment format above (steps 4 and 5).
 - **G.711 conversion**: decoding G.711 is a lookup table and needs no library. rocko's code
