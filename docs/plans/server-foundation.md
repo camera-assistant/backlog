@@ -269,9 +269,9 @@ Rules:
   out stays as saved, the hidden part of an address and the credentials included. So a client
   can rename a camera without knowing either, and two clients that each change another field
   do not write over each other.
-- Saved credentials only go where they went before. A change that gives an address another
-  scheme, host or port than the saved addresses have names the credentials again, or it is
-  refused.
+- Saved credentials only go where they went before. When a camera has saved credentials, a
+  change that gives an address another scheme, host or port than the saved addresses have names
+  the credentials again, or it is refused.
 - A refused camera names the rule it breaks, as a fixed string in the schema and without the
   address, and the field when the rule is about one field, so a client can show its own text in
   the right place. A rule about several fields or about all cameras together names no field:
