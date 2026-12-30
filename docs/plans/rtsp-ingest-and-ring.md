@@ -317,6 +317,10 @@ The RTSP client and the fMP4 writer come from rocko. The audio encoder is open.
   An RTSP endpoint with an EvoStream server delivers H.264 and AAC-LC on both streams
   over TCP and UDP without a bridge. Its longest observed video gap was 161 ms, its
   largest complete video group was 759,807 bytes and its longest IDR gap was 5.020 seconds.
+  The Reolink main stream delivers 2560×1920 H.264 and AAC-LC directly over TCP and
+  UDP at about 20 fps with 40 frames between IDRs. The longest video gap was 893 ms,
+  the longest IDR gap was 2.266 seconds and the largest complete video group was
+  1,085,376 bytes.
   The direct Reolink substream delivers H.264 and AAC-LC over TCP. The first observer
   could count time after disconnection as silence. A repeat with source exit tracking
   and a separate FFmpeg run showed no gaps over one second after startup. An initial
