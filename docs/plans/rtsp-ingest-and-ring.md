@@ -173,18 +173,19 @@ one stream of one camera, with all its tracks. There are two kinds of record:
 
 | Record | Details in the header | Bytes after it |
 |---|---|---|
-| Init | init id, why it starts (the recording starts, the codec settings changed, or a gap), byte size per track | the init segment of the video, then that of the audio |
+| Init | init id, byte size per track | the init segment of the video, then that of the audio |
 | Fragment pair | sequence number, wall-clock start, duration, whether the video fragment starts with a keyframe, byte size per track | the video fragment, then the audio fragment |
 
-- A gap is a lost connection, a timestamp jump, or frames that the recording dropped because it
-  fell behind. The init record carries it, because every gap starts a new init id.
+- An init record comes at the start of the recording and with every new init id: at new codec
+  settings and at a gap (a lost connection, a timestamp jump, or frames that the recording
+  dropped because it fell behind). The header does not say which. The recorder sees new settings
+  in the init segment, and a gap in the time that is missing (recorder plan, "The index").
 - The camera and the stream are not in the header. The recorder knows them from the recording
   whose pipe it reads, so a worker cannot name another camera.
 - A record without audio has size zero for the audio.
-- The header is for the recorder only and never reaches a file. The details that a file needs to
-  describe itself are in its boxes as well (`mfhd`, `tfdt`, `prft`, the sync flag). Why an init
-  record starts is not among them: a rebuild knows a gap by the time that is missing (recorder
-  plan, "The index").
+- The header is for the recorder only and never reaches a file. Every detail that the index
+  keeps is in the boxes of a file as well (`mfhd`, `tfdt`, `prft`, the sync flag, the sizes), so
+  an index that is rebuilt from the files is the same as one written from the headers.
 - The recorder does not trust the header: it checks every field, the size against a bound (64 MiB
   for one record, as for a live output), and the order (an init record first, then sequence
   numbers that go up by one). A record that breaks a rule ends the recording, and the recorder

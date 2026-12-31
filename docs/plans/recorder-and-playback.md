@@ -179,8 +179,11 @@ services' loop.
 - **Rebuild**: walk `recordings/` and `events/` on every available location. For a segment file,
   read the camera, stream and start from its path, then read only the box headers (`moof`,
   `tfdt`, `prft`, the first sample's sync flag, sizes) to fill in the fragment table and the
-  end. "Gap before" is set where a segment starts more than one second after the end of the one
-  before it. For an event, read the event
+  end. A segment continues the init id of the one before it when its init segment is the same
+  and its first `tfdt` follows on from that segment's last fragment; otherwise it starts an init
+  id, which is where a playlist has a break. It has a gap before it when it starts more than one
+  second after the end of the one before it. The writer goes by the same two rules, so a rebuilt
+  index is the same as the one it replaces. For an event, read the event
   file. A file found on two locations becomes one row in `segments` or `events` and two rows in
   `placements`. The two files of a segment are found by their shared start. A rebuild runs when `index.db` is missing or its schema is unknown, and on
   request through the API.
