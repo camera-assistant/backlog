@@ -385,18 +385,22 @@ Preview.
 | Commands | Events |
 |---|---|
 | `events/list` (cameras, time range, source, protected; paged with a cursor), `events/get`, `events/protect` | `event_started`, `event_updated`, `event_ended` |
-| `recordings/spans`, `recordings/state`, `recordings/rebuild_index` | `recording_state` (per camera: recording or not, and why not) |
+| `recordings/spans`, `recordings/state`, `recordings/rebuild_index` | `recording_state` (the recording state of a camera changed) |
 | `playback/get`, `record_clip` | |
 
 HTTP: the HLS playlists, the media endpoint for segment files, the MP4 download and the still.
 
 ### The shapes of the commands
 
-They use the message frame and the error codes of the server foundation plan. A time is a string
-in UTC in the form of RFC 3339, with milliseconds and a `Z`. A range includes its `start` and
-excludes its `end`. A range whose `end` is not after its `start`, or that is longer than the limit
-of the command, is refused with `invalid_request`. A camera that is neither in the registry nor in
-the index is `not_found`.
+They use the message frame and the error codes of the server foundation plan.
+
+- A time is a string in UTC in the form of RFC 3339, with milliseconds and a `Z`. The server
+  always writes this form. From a client it also takes a time without the fraction. Another
+  offset than `Z`, or a fraction of more than three digits, is `invalid_request`.
+- A range includes its `start` and excludes its `end`. A range whose `end` is not after its
+  `start`, or that is longer than the limit of the command, is refused with `invalid_request`.
+- A camera is named `camera_id` here, next to `event_id`. Only the `cameras/` commands and their
+  events call it `id`. A camera that is neither in the registry nor in the index is `not_found`.
 
 **`recordings/spans`**
 
@@ -448,15 +452,16 @@ the index is `not_found`.
   An MP4 of such a range holds the whole fragments that are there when it is asked for.
 
 **`recordings/state`** takes no arguments and answers with one entry per camera in the registry.
-The event `recording_state` carries the same entry for one camera each time it changes. A client
-subscribes first and then asks for the list, as it does for cameras and for health.
+The event `recording_state` names the camera whose entry changed, and the client asks for the
+list again, as it does after `camera_updated` and `health_changed`. A client subscribes first and
+then asks for the list.
 
 ```json
 {"message_id": "10", "result": [
   {"camera_id": "0b5e7c1d2a3f48596a7b8c9d0e1f2a3b", "state": "recording"},
   {"camera_id": "7c2f9a4e6b1d40835e9f0a1b2c3d4e5f", "state": "error", "reason": "no_video"}
 ]}
-{"event": "recording_state", "data": {"camera_id": "7c2f9a4e6b1d40835e9f0a1b2c3d4e5f", "state": "recording"}}
+{"event": "recording_state", "data": {"camera_id": "7c2f9a4e6b1d40835e9f0a1b2c3d4e5f"}}
 ```
 
 | `state` | `reason` | Meaning |
@@ -505,10 +510,11 @@ Proposed in this plan (to confirm in review):
     playlist small: an hour with a keyframe every two seconds is 1,800 fragments per track. 8 days
     is a week with room for a clock change. They are starting values. Raising one later breaks no
     client, lowering one does.
-12. **The recording state has a command for the current value and an event for each change.**
-    Reason: cameras and health work this way too, so a page that opens later has a starting value.
-    A field on the camera would mix what a person sets with what is happening at the moment, and
-    a health item has no fixed reason that a client can translate.
+12. **The recording state has a command for the current value and an event that says which
+    camera changed.** Reason: cameras and health work this way too, so a page that opens later has
+    a starting value, and a client never holds a value older than the answer it asked for. A field
+    on the camera would mix what a person sets with what is happening at the moment, and a health
+    item has no fixed reason that a client can translate.
 13. **Footage is kept for 7 days and up to 100 GB per location by default, and never more than
     half of the space that was free.** Reason: these are starting values that leave room on a
     computer that is used for other things as well. One camera fills about 20 to 45 GB a day, so

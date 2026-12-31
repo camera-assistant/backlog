@@ -185,9 +185,10 @@ one stream of one camera, with all its tracks. There are two kinds of record:
   describe itself are in its boxes as well (`mfhd`, `tfdt`, `prft`, the sync flag). Why an init
   record starts is not among them: a rebuild knows a gap by the time that is missing (recorder
   plan, "The index").
-- The recorder does not trust the header: it checks every field, the size against a bound, and
-  the order (an init record first, then sequence numbers that go up by one). A record that breaks
-  a rule ends the recording, and the recorder starts it again as after a crash of the worker.
+- The recorder does not trust the header: it checks every field, the size against a bound (64 MiB
+  for one record, as for a live output), and the order (an init record first, then sequence
+  numbers that go up by one). A record that breaks a rule ends the recording, and the recorder
+  starts it again as after a crash of the worker.
 - The end of the pipe is the end of the recording. A record that was cut off is dropped.
 
 **Gaps.** After a reconnect or a timestamp jump the muxer starts a new init id, even if
@@ -419,8 +420,10 @@ Proposed in this plan (to confirm in review):
 14. **The details of a fragment travel in the pipe, in a header before its bytes.** One pipe
     carries both tracks of a recording. Reason: details and bytes are one ordered stream, so they
     cannot drift apart or arrive in another order, and a crash cuts both at the same point.
-    rocko's code already writes the pipe of a live HLS output this way, and the process
-    supervisor passes the pipe on without reading it.
+    rocko's code already writes the pipe of a live HLS output as records behind a header. That
+    header holds only a kind, a keyframe flag, a duration and a length, so a recording gets a
+    header of its own. The process supervisor passes the pipe of a recording on without reading
+    it.
 
 ## Steps
 
