@@ -53,6 +53,7 @@ Teardown worked in this order: the transport, the TLS endpoint, the client certi
 | Triggers, segment durations, pre-roll | A continuous and a command trigger work, with segments of 4 seconds. A motion trigger and a pre-roll are not tried. |
 | A command transport next to a continuous one | Works, on the same streams. |
 | Events and uploads | `PushTransportBegin` arrives for each trigger. With a command trigger the uploads go to `session_1`, `PushTransportBegin` carries session number 1 and the matching `PushTransportEnd` carries 2. |
+| Session numbers | They count per transport. Every new transport starts at `session_1`, so each transport had a URL of its own. After a restart a new transport got the connection id of the one just removed. |
 | A reference for a stream that a push transport uses | No. `ReferenceCount` stays 0 while the transport is active. |
 | Uploads after a restart | They do not resume. See "A camera restart". |
 | Encoders, and a live view next to a recording | One encoder. See "A live view next to a recording". |

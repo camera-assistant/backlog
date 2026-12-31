@@ -46,7 +46,7 @@ Facts from the data model and the SDK code that shape the upload endpoint:
   - A dynamic MPD marks the start of a session. A static MPD marks its end.
 - **Triggers.** `Continuous` (streams while the transport is active), `Motion` (camera motion, optionally limited to zones, sensitivity 1 to 10) and `Command` (only through `ManuallyTriggerTransport`, with a reason: user, automation, emergency or doorbell press). The 1.7 draft adds a provisional trigger on detected context.
 - **Clip timing** for motion: initial length, extension on new motion, maximum length, and a cool-down after a clip. Pre-roll (`MaxPreRollLen`) is required for motion and command triggers. A pre-roll that conflicts with the key-frame interval is refused.
-- **One trigger is one session** (`session_<N>`). `PushTransportBegin` and `PushTransportEnd` carry the connection id, trigger type, activation reason and, since revision 2, the CMAF session number. That lets a controller match uploads to triggers.
+- **One trigger is one session** (`session_<N>`). `PushTransportBegin` and `PushTransportEnd` carry the connection id, trigger type, activation reason and, since revision 2, the CMAF session number. That lets a controller match uploads to triggers. Session numbers count per transport: a new transport of the SDK camera starts at `session_1` again, and a connection id can come back after its transport is removed.
 - **Codecs.** Video: H.264 is mandatory, H.265 and AV1 are optional. Audio: Opus is mandatory, AAC is optional. Streams arrive as the camera encodes them.
 - **Time.** TLS certificates have dates, so a camera needs a clock to check them. The SDK camera refuses a root certificate that is expired or not yet valid with the status `DynamicConstraintError` (207). It takes the setup without a Matter time, because it uses its system clock. A status `InvalidTime` exists in the data model; when a camera returns it is not known.
 - **Large commands need Matter over TCP.** The data model marks the commands that install certificates, create the TLS endpoint and allocate the push transport as large messages. They go over Matter over TCP only. The WebRTC commands for an offer and an answer are marked the same way.
@@ -105,17 +105,18 @@ Control runs from Camera Assistant through the Matter Server to the camera. Vide
 - The process supervisor starts the camera's worker when an upload begins, and ends it when the camera has been idle for a short time. A camera that uploads only on events costs no worker memory in between. A camera that records continuously keeps its worker, as an RTSP camera does.
 - HTTP/2 and HTTP/1.1. The SDK camera uses HTTP/2; whether real cameras also use HTTP/1.1 is for the spike.
 - Mutual TLS: a client certificate signed by the app's root is required. The fingerprint maps to a camera. An unknown certificate is refused at the TLS layer.
-- The URL given to a camera is `https://<host>:<port>/push/<camera id>/`. The path must end with `/`. The camera id in the path must match the camera of the certificate; a mismatch is refused with 403.
+- The URL given to a camera is `https://<host>:<port>/push/<camera id>/<transport>/`. `<transport>` is a value that the app makes new for every transport it allocates: session numbers start again with a new transport, and two transports of one camera can upload at the same time. The path must end with `/`. The camera id in the path must match the camera of the certificate; a mismatch is refused with 403. A transport value that the app does not know gets 404.
 - Accepted: `PUT` of `.init`, `.m4s`, `.mpd` and `.m3u8` under `session_<N>/` and `session_<N>/<track>/`, following the path layout above. Anything else gets 404 or 405. A size limit per request protects the disk.
 - Each init segment and media segment is handed to the recorder as it arrives, once the worker has checked it (`intake_init`, `intake_segment` in the recorder plan). The recorder owns the files, the index and retention; this component only receives, checks and hands over.
 - The stored segments are CMAF already, so playback can serve them as HLS without any conversion.
 
 **3. Session tracking (`ingest::push_av::session`).**
 
-- A session (`session_<N>`) with a motion or command trigger is one event with its clip: its camera, start, end, tracks, codecs and trigger.
+- A session is known by its camera, the transport value in its URL and its session number (`session_<N>`).
+- A session with a motion or command trigger is one event with its clip: its camera, start, end, tracks, codecs and trigger.
 - A session with the continuous trigger is continuous footage (recording spans in the index), not an event. Events on top of it come from the camera's own zone and motion events (component 7).
 - Start: the first upload of a session, or a dynamic MPD. End: a static MPD, the `PushTransportEnd` event, or a timeout when neither arrives (a camera that reboots mid-session).
-- `PushTransportBegin` and `PushTransportEnd` give the trigger type and the reason (motion, command with its reason, continuous). The CMAF session number links the event to the uploads.
+- `PushTransportBegin` and `PushTransportEnd` give the trigger type and the reason (motion, command with its reason, continuous). The connection id leads to the transport, and the CMAF session number to its uploads.
 - For continuous recording the sessions are long. The recorder decides how they map to its segments on disk.
 
 **4. Matter Server client (`matter::server`).**
@@ -133,9 +134,9 @@ Control runs from Camera Assistant through the Matter Server to the camera. Vide
 3. Ask the camera for a signing request (`ClientCSR`), sign it, install the result (`ProvisionClientCertificate`). Keep the id.
 4. Create the TLS endpoint (`ProvisionEndpoint`) with the upload host, port, root id and client certificate id.
 5. Allocate the camera's video and audio streams for recording (`VideoStreamAllocate`, `AudioStreamAllocate`). The video stream is asked for with one size, the minimum equal to the maximum, so a live view that shares it cannot narrow it (see open question 11). Nothing holds these streams until the Matter Server can (see "What the Matter Server must gain"), so step 6 follows at once. If the stream is freed in between, step 6 fails and the setup allocates again.
-6. Allocate the push transport (`AllocatePushTransport`) with the URL, the trigger options of the recording mode, the segment duration and the pre-roll.
+6. Allocate the push transport (`AllocatePushTransport`) with a URL of its own (component 2), the trigger options of the recording mode, the segment duration and the pre-roll.
 7. Switch the transport on (`SetTransportStatus`, active). A new transport is inactive, and an inactive transport uploads nothing and refuses a manual trigger.
-8. Store the connection id and everything needed to undo the setup.
+8. Store the connection id, the transport value of the URL and everything needed to undo the setup.
 
 A certificate that the camera refuses because of its dates is shown as a clock problem, of the camera or of the server.
 
@@ -218,7 +219,7 @@ An upload session, handed to the recorder:
 
 ```
 PushSession {
-  camera_id, session_number, connection_id,
+  camera_id, transport, session_number, connection_id,
   trigger, activation_reason,         // from PushTransportBegin
   tracks: [{ name, kind: video|audio, codec, init_path }],
   started_at, ended_at,               // ended_at empty while open
@@ -242,7 +243,7 @@ PushSession {
 
 ## Steps
 
-1. **[matter] Spike: Push AV from real cameras to a local endpoint.** Run the SDK's reference ingest server, or a small prototype, on the local network. Set up Push AV on as many certified cameras as can be found, through a Matter controller that can send the cluster commands (the SDK's camera controller or the Matter Server's `device_command`). Answer, per camera: is Push AV there at all; is an IP address accepted as host; is the host name checked against the certificate; does it support Matter over TCP; how is the clock set, and what does a camera with a wrong clock do; which triggers, segment durations and pre-roll values are accepted; HTTP/2 or HTTP/1.1; can a command transport live next to a motion or continuous one; how events and uploads line up in time; does the camera report a reference for a stream that a push transport uses; do uploads resume after a restart, for each trigger; how many encoders does it have, and what does a live view do to a running recording. Write the results in `docs/research/matter-push-av-spike.md` in the backlog.
+1. **[matter] Spike: Push AV from real cameras to a local endpoint.** Run the SDK's reference ingest server, or a small prototype, on the local network. Set up Push AV on as many certified cameras as can be found, through a Matter controller that can send the cluster commands (the SDK's camera controller or the Matter Server's `device_command`). Answer, per camera: is Push AV there at all; is an IP address accepted as host; is the host name checked against the certificate; does it support Matter over TCP; how is the clock set, and what does a camera with a wrong clock do; which triggers, segment durations and pre-roll values are accepted; HTTP/2 or HTTP/1.1; can a command transport live next to a motion or continuous one; how events and uploads line up in time; does the camera report a reference for a stream that a push transport uses; do uploads resume after a restart, for each trigger, and do the session numbers go on; how many encoders does it have, and what does a live view do to a running recording. Write the results in `docs/research/matter-push-av-spike.md` in the backlog.
 2. **[server] Certificate authority.** Root key and certificate on first start, server certificate with the right names, signing of a camera's request, the fingerprint record, server certificate renewal. Unit tests with requests made by `openssl` and by the SDK's tools.
 3. **[server] Upload endpoint.** HTTPS with mutual TLS on its own port in the core services, HTTP/2 and HTTP/1.1, the path layout, PUT only, the camera check, size limits. The bytes go through a pipe to the camera's worker, which the process supervisor starts when an upload begins and ends when the camera is idle; the worker checks the segments and hands them to the recorder (decision 8). rocko's worker reads only from the network. This step adds a source that reads uploaded segments from a pipe, and the control API command by which the process supervisor makes that pipe and gives the worker its read end and the core services its write end. Tests with a client that uses a signed client certificate, with requests the SDK server's validation would refuse, with broken segments that the worker refuses, and with a camera that uploads again after its worker has ended.
 4. **[server] Upload sessions become recordings.** Start and end of a session from manifests, events and timeouts. Tracks and codecs read from the init segments. A motion or command session opens and closes one event in the recorder; a continuous session is footage without an event. Segment files closed at the end.
