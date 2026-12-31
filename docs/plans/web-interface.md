@@ -62,22 +62,23 @@ camera-assistant/frontend
 **Cameras.**
 
 - A list of cameras with name, kind (RTSP or Matter), recording mode and state (recording, idle, error).
+- *A camera's page.* Opened from the list. It shows the live picture when the server offers live view, whether the camera is recording, the recorded hours of a day and the camera's last events. The recording row opens the camera's recording settings. Picking an hour plays it in the place of the live picture and puts the time in the address; a link with `?t=<time>` opens the hour that holds that moment and starts there. The timeline later takes the place of the hours, without a change to the page or its links.
 - *Add an RTSP stream by address.* Fields: name, main stream URL, optional substream URL, user name and password. A "test connection" button asks the server to open the stream and shows codec, resolution and audio, or the error. The password is never shown again after saving.
 - *Pick a Matter camera.* The interface lists the camera endpoints the server sees through the Matter Server, with whether each can upload recordings (Push AV). Picking one asks the server to set it up, and shows the progress and any error. When no Matter Server is connected, the page says how to connect one (its address is a setting).
 - Edit the name and stream addresses; remove a camera, with a question whether to keep its recordings.
 
 **Events.**
 
-- A list of events, newest first, for all cameras or one. Filters: camera, day, type (motion, doorbell, clip on request, continuous).
+- A list of events, newest first, for all cameras or one. Filters: camera, day, type (motion, doorbell, clip on request).
 - A row shows camera, type, zone, start, length, and a still when the server has one.
 - Opening an event plays it in the player, with a download button for the MP4.
-- Continuous footage is listed per camera and per hour. Scrubbing across hours comes with the timeline, later.
+- Continuous footage is not in this list; it is on the camera's page. An event links to that page at its own moment, when the camera recorded around it.
 
 **Settings.**
 
 - Per camera: recording mode (off, on events, continuous) and pre-roll.
-- Retention: keep for N days and at most N GB. Emergency cleanup when a disk fills up is automatic and not a setting.
 - Storage locations: one local and one network location in the preview, chosen from the locations the server reports (the data folder, and the mounts it is given). The interface shows free space and whether the server can write there. Mounts themselves are created outside the app: in Docker, or in Home Assistant's storage settings.
+- Retention, per storage location: keep for N days and at most N GB. Emergency cleanup when a disk fills up is automatic and not a setting.
 - The address of the Matter Server, when the server cannot find it by itself.
 
 **Health.**
@@ -114,6 +115,7 @@ camera-assistant/frontend
 4. **Settings in the preview are the minimum:** recording mode, pre-roll, retention, storage locations, the Matter Server address. Technical tuning per camera is not offered.
 5. **Design-heavy work starts from a design.** Pages labelled `Needs UX Design` get a mock-up that is agreed before they are built.
 6. **Stable links from the start,** so later links from Home Assistant need no change.
+7. **A camera has a page of its own, and continuous footage is found there.** The page shows the camera live, its recorded hours and its last events, so looking back starts where the camera is watched. Continuous footage is not an event: in the events list its hours would bury the events.
 
 ## Steps
 
@@ -123,8 +125,8 @@ camera-assistant/frontend
 4. **[frontend] Cameras: list and RTSP streams (Needs UX Design).** The list, adding an RTSP stream with a connection test, editing and removing.
 5. **[frontend] Cameras: pick a Matter camera (Needs UX Design).** The list from the Matter Server, setup progress and errors, the state when no Matter Server is connected.
 6. **[frontend] The player component.** HLS and MP4 playback, the controls, codec check, a demo page, tests.
-7. **[frontend] Events and playback (Needs UX Design).** The list with filters, playing an event, continuous footage per hour, download.
-8. **[frontend] Settings (Needs UX Design).** Recording mode and pre-roll per camera, retention, storage locations, the Matter Server address.
+7. **[frontend] Events and playback (Needs UX Design).** The events list with filters, playing an event, download; a camera's page with its recorded hours and last events.
+8. **[frontend] Settings (Needs UX Design).** Recording mode and pre-roll per camera, storage locations with their retention, the Matter Server address.
 9. **[frontend] Health.** Cameras, storage and the Matter Server connection.
 10. **[documentation] Docs.** A short guide to the interface in the project docs, with screenshots of made-up cameras.
 
@@ -150,7 +152,7 @@ camera-assistant/frontend
 **In the MVP:**
 
 - **The interface as a panel in Home Assistant**, with Home Assistant's sign-in and theme, registered by the integration.
-- **Live view in the player** for RTSP cameras served by the app. Matter cameras keep their own WebRTC session in the same player.
+- **Live view in the player** for RTSP cameras served by the app, on the camera's page. Matter cameras keep their own WebRTC session in the same player.
 - **Detection status** per camera (the detection plan offers no detection settings) and event labels (person, pet, vehicle, package) in the events list.
 
 **After the MVP:**
