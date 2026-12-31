@@ -132,7 +132,7 @@ Control runs from Camera Assistant through the Matter Server to the camera. Vide
 2. Install the app's root certificate (`ProvisionRootCertificate`), unless it is there already. Keep the returned id.
 3. Ask the camera for a signing request (`ClientCSR`), sign it, install the result (`ProvisionClientCertificate`). Keep the id.
 4. Create the TLS endpoint (`ProvisionEndpoint`) with the upload host, port, root id and client certificate id.
-5. Allocate the camera's video and audio streams for recording (`VideoStreamAllocate`, `AudioStreamAllocate`). Nothing holds these streams until the Matter Server can (see "What the Matter Server must gain"), so step 6 follows at once. If the stream is freed in between, step 6 fails and the setup allocates again.
+5. Allocate the camera's video and audio streams for recording (`VideoStreamAllocate`, `AudioStreamAllocate`). The video stream is asked for with one size, the minimum equal to the maximum, so a live view that shares it cannot narrow it (see open question 11). Nothing holds these streams until the Matter Server can (see "What the Matter Server must gain"), so step 6 follows at once. If the stream is freed in between, step 6 fails and the setup allocates again.
 6. Allocate the push transport (`AllocatePushTransport`) with the URL, the trigger options of the recording mode, the segment duration and the pre-roll.
 7. Switch the transport on (`SetTransportStatus`, active). A new transport is inactive, and an inactive transport uploads nothing and refuses a manual trigger.
 8. Store the connection id and everything needed to undo the setup.
