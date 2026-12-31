@@ -102,7 +102,7 @@ camera-assistant/frontend
 - On the server's own address the interface shows a sign-in page that asks for the user name and the password. After a sign-in with a password it creates an API token named after the browser, keeps the token in the browser's storage and signs in with it from then on. The password is never stored.
 - Signing out revokes that token and removes it from the browser. A token that the server refuses is removed too, and the sign-in page is shown.
 - The interface loads no script from another address than the server's, and the server says so in a content security policy. That keeps the token in the browser's storage out of reach of foreign scripts.
-- The server has a page of its own that creates the first user, `/setup`. It answers only on the machine itself or through ingress, and only while there is no user. The interface asks for that page before it shows the sign-in form, and offers it in place of the form when it answers (open question 1).
+- The server has a page of its own that creates the first user, `/setup`. It answers every address, and only while there is no user, so a server in a container and a server inside Home Assistant start the same way. The interface asks for that page before it shows the sign-in form, and offers it in place of the form when it answers (open question 1).
 
 ### The player (`packages/components`)
 
@@ -131,6 +131,7 @@ camera-assistant/frontend
 8. **Routes are normal paths, with a relative base address from the server.** A link to a page is an ordinary web address, as Home Assistant's own are. The relative base works under every path prefix without a setting, and the server trusts no header for it.
 9. **The browser stays signed in with an API token, not with a cookie.** The server has tokens already, with a list and a way to revoke each one, and the Home Assistant integration signs in the same way. A cookie would be a second way to sign in, with its own protection against requests from other sites.
 10. **Web Awesome for the basic components, through Home Assistant's package.** It is the library under Home Assistant's own components, so the interface looks and behaves like Home Assistant without copying its code.
+11. **The first user is created on a page that every address can open, until that user exists.** A server without a user has no cameras and no recordings yet, so there is nothing to protect. It works the same in a container, where no browser runs on the server itself, and inside Home Assistant. Home Assistant and Music Assistant start this way too.
 
 ## Steps
 
@@ -145,6 +146,7 @@ camera-assistant/frontend
 9. **[frontend] Health.** Cameras, storage and the Matter Server connection.
 10. **[documentation] Docs.** A short guide to the interface in the project docs, with screenshots of made-up cameras.
 11. **[server] Serve the interface.** The public listener serves the files of one frontend release from a folder, without sign-in (server foundation plan, "The API"). The server's own paths come first; then a file when the path names one, the entry page with the relative base address for every other path whose last part has no file extension, and "not found" for the rest. The content security policy. The limits of the public listener (the requests on one connection, the time a connection may take, the number of connections at once) are set for a page that loads all its files at once, also over a slow connection. Tests for a route at each depth, for a path prefix, for a request through ingress, and for a file that does not exist.
+12. **[server] First start from every address.** `/setup` answers every address while the server has no user, and no address once the first user is saved (decision 11). Tests for a request from another machine before and after the first user, and through ingress.
 
 ## Order
 
@@ -154,10 +156,11 @@ camera-assistant/frontend
 - Step 6 needs step 1 and the server's playback URLs. It can be built against a static HLS test stream before the server serves recordings.
 - Step 10 comes last.
 - Step 11 needs the release archive of step 1 and the server's public listener. Until it lands, steps 3 to 9 are built against the build tool's own development server, which writes the same base address.
+- Step 12 stands alone on the server's public listener.
 
 ## Open questions
 
-1. **First start.** The server creates the first user on its own page, `/setup`, which answers only on the machine itself or through ingress. Open: whether the interface gets a first-start page of its own in its place (with a command before sign-in or an HTTP request) or keeps linking to it; how the interface learns that a server has no user when `/setup` does not answer its address, where the server refuses a sign-in as it refuses a wrong password; and how a server in a container gets its first user when no browser runs on the server itself.
+1. **First start.** The server creates the first user on its own page, `/setup` (decision 11). Open: whether that page closes a set time after the server starts, with a restart to open it again, for a server that others can reach before its owner sets it up; and whether the interface gets a first-start flow of its own in its place, with a command before sign-in or an HTTP request. Proposal for the second: a short guided setup, the first user and then the first camera, agreed as a mock-up first. Home Assistant can later lead through the same steps.
 2. **Video through ingress.** Ingress streams every response through Home Assistant Core. Should the player load video straight from the app's own address when the browser can reach it, and fall back to ingress otherwise? This is the same question as remote playback in the Home Assistant integration plan.
 3. **Home Assistant's own components.** The interface uses Web Awesome, the library under them. Home Assistant publishes its own components as `@home-assistant/components`, a beta with a few of them. Open: whether to build on that package once it is stable and holds what the interface needs, such as pickers and dialogs; to check with the Frontend maintainers.
 4. **Theme inside Home Assistant.** How does the panel get the user's theme: through ingress from the page around it, or from the integration that registers the panel? Decided with the panel in the MVP, but the CSS custom properties are named for it now.
