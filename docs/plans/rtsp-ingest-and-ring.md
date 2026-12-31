@@ -182,7 +182,9 @@ one stream of one camera, with all its tracks. There are two kinds of record:
   whose pipe it reads, so a worker cannot name another camera.
 - A record without audio has size zero for the audio.
 - The header is for the recorder only and never reaches a file. The details that a file needs to
-  describe itself are in its boxes as well (`mfhd`, `tfdt`, `prft`, the sync flag).
+  describe itself are in its boxes as well (`mfhd`, `tfdt`, `prft`, the sync flag). Why an init
+  record starts is not among them: a rebuild knows a gap by the time that is missing (recorder
+  plan, "The index").
 - The recorder does not trust the header: it checks every field, the size against a bound, and
   the order (an init record first, then sequence numbers that go up by one). A record that breaks
   a rule ends the recording, and the recorder starts it again as after a crash of the worker.

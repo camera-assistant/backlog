@@ -133,17 +133,22 @@ The server does not mount anything itself in the Preview. It uses the file syste
 needs no location settings in the API.
 
 - The folder must exist, and the server's account must be able to write in it. The server does
-  not create it. When the folder is not usable the server still starts, and the location is
-  `missing` or `read_only`.
-- At the first start with this folder the server saves it in `config.json` as a folder location
-  with an id, the role `primary`, the source `start_setting` and the default retention limits
-  (recorder plan), and writes its marker file. From then on it is a location like any other, with
-  the same checks and the same rows in the index.
+  not create it.
+- The first time the server finds the folder usable, it saves it in `config.json` as a folder
+  location with an id, the role `primary`, the source `start_setting` and the default retention
+  limits (recorder plan), and writes its marker file. From then on it is a location like any
+  other, with the same checks and the same rows in the index. Until then nothing is saved and
+  nothing records: the server starts all the same, health says why the folder cannot be used,
+  and the periodic check looks again.
 - While the setting is given, it decides which folder is the primary location, and the API
   refuses another primary. Without it, the primary location comes from `config.json`.
 - When it names another folder than the saved one, a folder that holds a marker of this server
-  keeps the id in that marker, so moved footage stays known. Any other folder becomes a new
-  location, and the saved one is removed as `locations/remove` does: its files stay.
+  keeps the id in that marker, so moved footage stays known. A folder without a marker becomes a
+  new location. In both cases the saved one is removed as `locations/remove` does: its files
+  stay.
+- A folder that holds the marker of another server is not used, and its marker is left alone.
+  Nothing records, what is saved stays as it is, and health says that the folder belongs to
+  another server.
 - Recording also needs the data folder, for `config.json` and the index.
 
 Without a primary location nothing is recorded. The server starts and does everything else,
@@ -334,8 +339,8 @@ Proposed in this plan (to confirm in review):
    with both write modes, `read_range`, `list`, `delete`, `space`, path checks, and tests on a
    temporary folder. The start-up setting for the folder of recordings: the location it saves in
    `config.json`, the marker file it writes, and the health error when there is no primary
-   location. Tests for a start without the setting, with a folder that does not exist, and with
-   another folder than the saved one.
+   location. Tests for a start without the setting, with a folder that does not exist, with
+   another folder than the saved one, and with a folder that holds the marker of another server.
 2. **[server] Finding candidate folders.** Parse `/proc/self/mountinfo`, skip pseudo file
    systems and system paths, classify local, removable and network mounts, include automount
    triggers. Unit tests with sample mount tables from Docker, Home Assistant OS and a desktop.

@@ -179,7 +179,8 @@ services' loop.
 - **Rebuild**: walk `recordings/` and `events/` on every available location. For a segment file,
   read the camera, stream and start from its path, then read only the box headers (`moof`,
   `tfdt`, `prft`, the first sample's sync flag, sizes) to fill in the fragment table and the
-  end. For an event, read the event
+  end. "Gap before" is set where a segment starts more than one second after the end of the one
+  before it. For an event, read the event
   file. A file found on two locations becomes one row in `segments` or `events` and two rows in
   `placements`. The two files of a segment are found by their shared start. A rebuild runs when `index.db` is missing or its schema is unknown, and on
   request through the API.
@@ -293,10 +294,11 @@ Rules:
   - `max_gb`: half of the free space at that moment, in whole GB, at least 1 and at most 100.
 
 **A removed camera.** Removing a camera stops its recording and closes its open files and events.
-Its footage stays. The limits belong to the location and not to the camera, so retention and
-emergency cleanup treat that footage like all other footage, and it goes when it is the oldest or
-too old. The index and the paths carry the camera's id, so `recordings/spans` and `playback/get`
-keep answering for that id while footage remains.
+It deletes no footage (open question 8 on deleting it on request). The limits belong to the
+location and not to the camera, so retention and emergency cleanup treat that footage like all
+other footage, and it goes when it is the oldest or too old. The index and the paths carry the
+camera's id, so `recordings/spans` and `playback/get` keep answering for that id while footage
+remains.
 
 ### Emergency cleanup
 
@@ -413,7 +415,9 @@ the index is `not_found`.
 ```
 
 - The answer is a list, oldest first, cut to the asked range, and empty when there is no footage.
-- A span ends at a gap. A new segment file or new codec settings without a gap do not end it.
+- A span ends where footage is missing: where a fragment starts more than one second after the
+  one before it ended. A new segment file or new codec settings do not end it. The times are in
+  the files, so a rebuilt index gives the same spans.
 - A span covers all footage that is on disk, whichever recording mode wrote it.
 - The span of a running recording ends at the last whole fragment. The client asks again to see
   it grow.
@@ -520,9 +524,9 @@ Proposed in this plan (to confirm in review):
     about 5 seconds plus the fragment that was being recorded, and at 4 Mbit/s a sync covers about
     2.5 MB, so its own cost stays small next to the video. A measurement can change it (open
     question 2).
-17. **Footage of a removed camera stays until retention removes it.** Reason: footage is the
-    user's, and removing a camera, perhaps to add it again, must not delete it. The limits belong
-    to the location, so nothing has to be remembered about the camera.
+17. **Removing a camera deletes no footage; it stays until retention removes it.** Reason:
+    footage is the user's, and removing a camera, perhaps to add it again, must not delete it by
+    itself. The limits belong to the location, so nothing has to be remembered about the camera.
 
 ## Steps
 
@@ -614,7 +618,9 @@ then small. Steps 10 and 11 need step 2. Step 12 needs step 4 and the answer to 
    only needs to serve both.
 8. **What happens to footage of a removed camera?** It stays until retention removes it (decision
    17). Open: where its name is kept. Proposal: a small file in the camera's folder keeps
-   it, and the web interface lists it under the removed camera's name.
+   it, and the web interface lists it under the removed camera's name. Also open: how a person
+   deletes that footage at once. The web interface plan asks whether to keep the recordings when
+   a camera is removed, and no command deletes them.
 
 ## Later, and what this must not block
 
