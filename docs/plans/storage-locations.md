@@ -126,7 +126,30 @@ The server does not mount anything itself in the Preview. It uses the file syste
 |---|---|
 | Plain container (Docker) | Volumes and bind mounts. A NAS share is mounted on the host and passed in as a bind mount. |
 | Home Assistant OS | The app maps the media folder. Network shares added in Home Assistant's settings with the usage "Media" appear below `/media/<name>`. The app's own data folder is also available. |
-| Development | Any folder given on the command line. |
+| Development | Any folder given on the command line (the start-up setting, below). |
+
+**The start-up setting.** `--recordings-dir PATH`, `CA_RECORDINGS_DIR` or the launch TOML's
+`recordings_dir` names one folder as the primary location. It works in every environment and
+needs no location settings in the API.
+
+- The folder must exist, and the server's account must be able to write in it. The server does
+  not create it. When the folder is not usable the server still starts, and the location is
+  `missing` or `read_only`.
+- At the first start with this folder the server saves it in `config.json` as a folder location
+  with an id, the role `primary`, the source `start_setting` and the default retention limits
+  (recorder plan), and writes its marker file. From then on it is a location like any other, with
+  the same checks and the same rows in the index.
+- While the setting is given, it decides which folder is the primary location, and the API
+  refuses another primary. Without it, the primary location comes from `config.json`.
+- When it names another folder than the saved one, a folder that holds a marker of this server
+  keeps the id in that marker, so moved footage stays known. Any other folder becomes a new
+  location, and the saved one is removed as `locations/remove` does: its files stay.
+- Recording also needs the data folder, for `config.json` and the index.
+
+Without a primary location nothing is recorded. The server starts and does everything else,
+health has an error that says no place for recordings is set, and the recording state of each
+camera that should record says so (recorder plan). The server does not fall back to a folder that
+nobody chose. On Home Assistant OS the app chooses the first primary location (step 8).
 
 **Finding candidates.** The storage manager reads `/proc/self/mountinfo` the way Music
 Assistant does, and offers as candidates the mounts with a real file system outside system
@@ -170,9 +193,17 @@ Each location is checked when it is added, at server start, and while it is in u
 | `missing` | Marker or mount gone | Nothing is written or deleted; copies wait |
 | `read_only` | Write check fails | Nothing is written |
 
-The low threshold is the larger of a fixed amount and a share of the disk, and is higher on the
-disk that Home Assistant itself uses (open question 1). The thresholds are constants in code,
-not settings.
+The low threshold is a share of the file system, held between a smallest and a largest amount:
+
+| Location | Low threshold |
+|---|---|
+| On the file system that also holds the server's data folder | 5 percent, at least 5 GB and at most 20 GB |
+| Any other | 5 percent, at least 2 GB and at most 20 GB |
+
+On Home Assistant OS the first row is the disk that Home Assistant itself uses; in a container it
+is usually the disk of the host. The server compares the file systems itself (the device number
+of both folders). Emergency cleanup stops at 1 GB above the threshold. A GB is 10^9 bytes here
+and in `max_gb`. The values are constants in code, not settings (decision 12, open question 1).
 
 ### Primary location and background copies
 
@@ -218,13 +249,13 @@ A location in `config.json`:
 | `id`, `name` | Stable id; name shown to people |
 | `kind` | `folder` or `cloud` |
 | `path` | For a folder location: the root in the server's file system |
-| `source` | How it was found: `container_volume`, `home_assistant_media`, `home_assistant_share`, `local_disk`, `manual` |
+| `source` | How it was found: `container_volume`, `home_assistant_media`, `home_assistant_share`, `local_disk`, `manual`, `start_setting` |
 | `role` | `primary` or `copy` |
 | `copy_rule` | For a copy location: `events` or `all` |
-| `keep_days`, `max_gb` | Retention limits, used by the recorder |
+| `keep_days`, `max_gb` | Retention limits, used by the recorder, which also sets their defaults (recorder plan, "Retention") |
 | `enabled` | False pauses it without removing it |
 
-Rules: exactly one `primary`; the Preview allows one primary and one copy location (the
+Rules: at most one `primary`; the Preview allows one primary and one copy location (the
 "one local and one network location" of the Preview), and nothing in the design stops more
 later. Removing a location removes it from the config and its rows from the index; **it never
 deletes files**. Changing the primary does not move footage.
@@ -286,17 +317,30 @@ Proposed in this plan (to confirm in review):
    separate, explicit action.
 10. **No mounting by the server in the Preview.** Reason: mounting in a container needs extra
     rights; Home Assistant OS and the host already do it.
+11. **One start-up setting names the folder for recordings, and without a primary location nothing
+    is recorded.** Reason: a container or a development server can record with one setting, before
+    anyone opens a settings page, and a server never fills a disk that nobody chose. The folder is
+    saved as an ordinary location, so the index, the guard and retention have one case to handle.
+12. **The low threshold is 5 percent of the file system, from 2 GB (5 GB where the server's data
+    folder is) to 20 GB, and cleanup stops 1 GB above it.** Reason: these are starting values. The
+    smallest amount protects a small disk, where a few percent is almost nothing, and the largest
+    amount keeps a large disk useful. The 1 GB margin is about four minutes of footage for eight
+    cameras at 4 Mbit/s, so cleanup does not run all the time. Measurements on a small box can
+    change them (open question 1).
 
 ## Steps
 
 1. **[server] Location interface and folder location.** The trait, the folder implementation
    with both write modes, `read_range`, `list`, `delete`, `space`, path checks, and tests on a
-   temporary folder.
+   temporary folder. The start-up setting for the folder of recordings: the location it saves in
+   `config.json`, the marker file it writes, and the health error when there is no primary
+   location. Tests for a start without the setting, with a folder that does not exist, and with
+   another folder than the saved one.
 2. **[server] Finding candidate folders.** Parse `/proc/self/mountinfo`, skip pseudo file
    systems and system paths, classify local, removable and network mounts, include automount
    triggers. Unit tests with sample mount tables from Docker, Home Assistant OS and a desktop.
-3. **[server] Identity and the mount guard.** The marker file, the mount check, the `missing`
-   status, and tests that unmount or remove the marker while writing.
+3. **[server] Identity and the mount guard.** The checks of the marker file and of the mount, the
+   `missing` status, and tests that unmount or remove the marker while writing.
 4. **[server] Location checks.** Write access, speed (probe at add, measured from real writes in
    use), free space, the thresholds, the status, the estimate of days that fit, and the health
    items.
@@ -330,9 +374,10 @@ Step 9 can start once step 5 is clear. Step 10 needs step 6.
 
 ## Open questions
 
-1. **What are the free-space thresholds?** Proposal: low is the larger of a few GB and a few
-   percent of the disk, and higher on the disk Home Assistant uses. To decide with
-   measurements on a Green, where the whole disk is 32 GB.
+1. **What are the free-space thresholds?** Decision 12 sets starting values. To confirm with
+   measurements on a Green, where the whole disk is 32 GB: how much free space Home Assistant's
+   own updates and backups need, how much 5 GB leaves for recordings there, and how far free
+   space drops between two checks while every camera records.
 2. **Is a fallback to the copy location right?** It keeps recording going, but it fills the
    copy location with footage it was not meant to hold, and on a NAS it may be slow. The
    alternative is to stop recording and raise an error. Proposal: fall back, with a clear
