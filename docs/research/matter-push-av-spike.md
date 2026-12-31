@@ -77,7 +77,7 @@ The Matter Server's log gives its reason for the first two rows: the stream "has
 - The certificates, the TLS endpoint, the streams and the transport survive a restart of the app. The transport reads as active.
 - Uploads do not resume.
 - Switching the transport off and on makes the app try again, but it connects without its client certificate, and nothing arrives.
-- Removing the transport and creating a new one on the same streams brings the uploads back. This is tried with the newer build only.
+- Removing the transport, creating a new one on the same streams and switching it on brings the uploads back. This is tried with the newer build only.
 - A live view after the restart frees the recording stream, as in the table above.
 
 ## Not found out

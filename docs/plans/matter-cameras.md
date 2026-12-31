@@ -144,7 +144,7 @@ Teardown, when the camera is removed or recording is switched off, in this order
 Compare and repair runs on every start of the app, when the Matter Server or the camera reconnects, on `camera_stream_evicted`, and when expected segments stay away. The app compares what it stored with what the camera reports (`FindTransport`, the allocated streams) and repairs differences:
 
 - **The recording stream is gone.** The transport still reads as active and still names the stream, so the app checks that the stream itself exists. Repair: remove the transport, allocate the stream again, create a new transport and switch it on.
-- **The camera restarted.** The SDK camera keeps its certificates, streams and transport, and the transport reads as active, but uploads do not resume. Switching it off and on does not help. Repair: remove the transport and create a new one on the same streams. On a continuous transport the missing segments show the problem; for the other triggers see open question 12.
+- **The camera restarted.** The SDK camera keeps its certificates, streams and transport, and the transport reads as active, but uploads do not resume. Switching it off and on does not help. Repair: remove the transport, create a new one on the same streams and switch it on. On a continuous transport the missing segments show the problem; for the other triggers see open question 12.
 
 **6. Triggers and recording modes (`matter::triggers`).**
 
