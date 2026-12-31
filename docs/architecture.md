@@ -83,7 +83,7 @@ Each camera runs in its own worker process, which holds all of that camera's con
 3. sets up the upload with a trigger that fits the recording mode: continuous, motion, or on command;
 4. follows the camera's session and zone events to build its index.
 
-Push AV is optional in Matter. For a camera without it, the server holds a WebRTC session for recording. Live view of a Matter camera is WebRTC. The Matter Server needs support for the Push AV and TLS clusters and a camera API for a second client. Open points that need real cameras: whether a camera accepts a local IP address as upload host, how cameras keep their clocks in sync, and how complete Push AV is in shipping cameras.
+Push AV is optional in Matter. For a camera without it, the server holds a WebRTC session for recording. Live view of a Matter camera is WebRTC. The Matter Server passes the commands for all of this on as they are. What it must gain is protection of the streams that a recording uses: a live view can take such a stream today. Open points that need real cameras: whether a camera accepts a local IP address as upload host, how cameras keep their clocks in sync, and how complete Push AV is in shipping cameras.
 
 ## Live view and playback
 

@@ -6,6 +6,7 @@ This repository hosts the issues of the [Camera Assistant Project Board](https:/
 
 - **Epics** are the larger goals on the board. Each epic links its plan, and its sub-issues are the steps of that plan, each with a task list.
 - **Plans** are in [docs/plans](docs/plans): the technical companion of each epic, so the reasoning is public and can be fed to tooling.
+- **Research** is in [docs/research](docs/research): what a spike of a plan found.
 
 ## Status
 
