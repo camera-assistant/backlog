@@ -617,10 +617,10 @@ then small. Steps 10 and 11 need step 2. Step 12 needs step 4 and the answer to 
    Assistant's process. The integration plan decides what the Media browser uses; this plan
    only needs to serve both.
 8. **What happens to footage of a removed camera?** It stays until retention removes it (decision
-   17). Open: where its name is kept. Proposal: a small file in the camera's folder keeps
-   it, and the web interface lists it under the removed camera's name. Also open: how a person
-   deletes that footage at once. The web interface plan asks whether to keep the recordings when
-   a camera is removed, and no command deletes them.
+   17). Open: how a person deletes that footage at once. The web interface plan asks whether to
+   keep the recordings when a camera is removed, and no command deletes them. Also open: where
+   the camera's name is kept. Proposal: a small file in the camera's folder keeps
+   it, and the web interface lists it under the removed camera's name.
 
 ## Later, and what this must not block
 
