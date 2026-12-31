@@ -47,6 +47,7 @@ camera-assistant/frontend
 ### Technology
 
 - TypeScript and Lit, the same as Home Assistant's frontend, so its developers can work on both and its cards can host the components.
+- Web Awesome for the basic components (buttons, inputs, dialogs), through the package that Home Assistant publishes of it, `@home-assistant/webawesome`. Home Assistant's own components build on the same library, so the look and the behaviour match.
 - A build tool, a test runner and a linter, picked in step 1. Vite is worth evaluating.
 - HLS playback with the browser's own player where it has one (Safari), and with `hls.js` elsewhere. `hls.js` is worth evaluating against the CMAF segments the server serves.
 - All text in one translation file, English first. Dates and times in the browser's locale and time zone.
@@ -89,8 +90,19 @@ camera-assistant/frontend
 
 ### Navigation and links
 
-- One route per page and per object: `/cameras`, `/cameras/<id>`, `/events`, `/events/<id>`, `/settings`, `/health`.
+- One route per page and per object: `/cameras`, `/cameras/<id>`, `/events`, `/events/<id>`, `/settings`, `/status`. The Health page is at `/status`, because the server answers `/health` itself, for the watchdog. No route of the interface uses one of the server's own paths: `/ws`, `/health`, `/setup`, `/media/` and `/v0/`.
 - A link to an event, or to a camera at a moment (`/cameras/<id>?t=<time>`), must keep working. Home Assistant will link to them from the camera view and from notifications later.
+- Routes are normal paths, not addresses behind a `#`. The server answers every route with the interface's entry page and writes a relative base address in it: the way from the requested route back to the root of the interface (`./` for `/cameras`, `../` for `/cameras/<id>`). Every address in the interface is relative to that base, so a link works on the server's own address and under a path prefix such as ingress, with no setting and no header to trust. The browser fixes the base when it reads the page, so it holds while the interface moves between routes without a reload.
+
+### Sign-in and first start
+
+- The interface signs in over the WebSocket, with the first command after the server's greeting.
+- Inside Home Assistant, ingress signs the user in. The interface asks nothing and stores nothing.
+- The interface cannot see where it runs. Without a stored token it first signs in without credentials, which the server accepts only through ingress, and it shows the sign-in page when the server refuses that.
+- On the server's own address the interface shows a sign-in page that asks for the user name and the password. After a sign-in with a password it creates an API token named after the browser, keeps the token in the browser's storage and signs in with it from then on. The password is never stored.
+- Signing out revokes that token and removes it from the browser. A token that the server refuses is removed too, and the sign-in page is shown.
+- The interface loads no script from another address than the server's, and the server says so in a content security policy. That keeps the token in the browser's storage out of reach of foreign scripts.
+- The server has a page of its own that creates the first user, `/setup`. It answers every address, and only while there is no user. A server inside Home Assistant is the exception: there the page answers only through ingress, because Home Assistant signs the user in and cameras can exist before the server has a user of its own. The interface asks for that page before it shows the sign-in form, and offers it in place of the form when it answers (open question 1).
 
 ### The player (`packages/components`)
 
@@ -116,10 +128,14 @@ camera-assistant/frontend
 5. **Design-heavy work starts from a design.** Pages labelled `Needs UX Design` get a mock-up that is agreed before they are built.
 6. **Stable links from the start,** so later links from Home Assistant need no change.
 7. **A camera has a page of its own, and continuous footage is found there.** The page shows the camera live, its recorded hours and its last events, so looking back starts where the camera is watched. Continuous footage is not an event: in the events list its hours would bury the events.
+8. **Routes are normal paths, with a relative base address from the server.** A link to a page is an ordinary web address, as Home Assistant's own are. The relative base works under every path prefix without a setting, and the server trusts no header for it.
+9. **The browser stays signed in with an API token, not with a cookie.** The server has tokens already, with a list and a way to revoke each one, and the Home Assistant integration signs in the same way. A cookie would be a second way to sign in, with its own protection against requests from other sites.
+10. **Web Awesome for the basic components, through Home Assistant's package.** It is the library under Home Assistant's own components, so the interface looks and behaves like Home Assistant without copying its code.
+11. **The first user is created on a page that every address can open, until that user exists.** A server without a user has no cameras and no recordings yet, so there is nothing to protect, and a container has no browser on the server itself. Home Assistant and Music Assistant start this way too. Inside Home Assistant the page stays behind ingress: there cameras are added without a user of the server's own.
 
 ## Steps
 
-1. **[frontend] Project setup.** On the frontend baseline of the project setup plan (its four scripts, CI and release archive): repository layout with `packages/api`, `packages/components` and `app`; Lit, and the build tool, test runner and linter behind the four scripts; relative URLs; the translation file; the server serves the build.
+1. **[frontend] Project setup.** On the frontend baseline of the project setup plan (its four scripts, CI and release archive): repository layout with `packages/api`, `packages/components` and `app`; Lit, and the build tool, test runner and linter behind the four scripts; relative URLs; the translation file; how the server picks up the build, documented.
 2. **[frontend] API client.** WebSocket connection, commands, events, reconnect, types that follow the server's schema.
 3. **[frontend] App shell, navigation and theme (Needs UX Design).** Navigation between pages, the routes and deep links, light and dark mode with Home Assistant's colour roles, layout for phone and desktop, a sign-in page when the server asks for one, and the page that creates the first user on first start.
 4. **[frontend] Cameras: list and RTSP streams (Needs UX Design).** The list, adding an RTSP stream with a connection test, editing and removing.
@@ -129,6 +145,8 @@ camera-assistant/frontend
 8. **[frontend] Settings (Needs UX Design).** Recording mode and pre-roll per camera, storage locations with their retention, the Matter Server address.
 9. **[frontend] Health.** Cameras, storage and the Matter Server connection.
 10. **[documentation] Docs.** A short guide to the interface in the project docs, with screenshots of made-up cameras.
+11. **[server] Serve the interface.** The public listener serves the files of one frontend release from a folder, without sign-in (server foundation plan, "The API"). The server's own paths come first; then a file when the path names one, the entry page with the relative base address for every other path whose last part has no file extension, and "not found" for the rest. The content security policy. The limits of the public listener (the requests on one connection, the time a connection may take, the number of connections at once) are set for a page that loads all its files at once, also over a slow connection. Tests for a route at each depth, for a path prefix, for a request through ingress, and for a file that does not exist.
+12. **[server] First start from every address.** `/setup` answers every address while the server has no user, and no address once the first user is saved (decision 11). A server that trusts ingress answers it only through ingress. Tests for a request from another machine before and after the first user, with and without ingress.
 
 ## Order
 
@@ -137,15 +155,18 @@ camera-assistant/frontend
 - Steps 4, 5, 7, 8 and 9 need steps 2 and 3. Step 5 needs the server's Matter Server client. Step 7 needs step 6.
 - Step 6 needs step 1 and the server's playback URLs. It can be built against a static HLS test stream before the server serves recordings.
 - Step 10 comes last.
+- Step 11 needs the release archive of step 1 and the server's public listener. Until it lands, steps 3 to 9 are built against the build tool's own development server, which writes the same base address.
+- Step 12 needs the authentication step of the server foundation plan, which brings the users, the trust in ingress and the first-start page. It needs no other step of this plan.
 
 ## Open questions
 
-1. **Sign-in when used without Home Assistant.** The server foundation plan gives the server its own users with a password and API tokens, and creates the first user on first start in this interface; inside Home Assistant, ingress signs the user in. Open: how the interface keeps a session (a token in browser storage or a cookie), and what the first-start page asks.
+1. **First start.** The server creates the first user on its own page, `/setup` (decision 11). Open: whether that page closes a set time after the server starts, with a restart to open it again, for a server that others can reach before its owner sets it up; and whether the interface gets a first-start flow of its own in its place, with a command before sign-in or an HTTP request. Proposal for the second: a short guided setup, the first user and then the first camera, agreed as a mock-up first. Home Assistant can later lead through the same steps.
 2. **Video through ingress.** Ingress streams every response through Home Assistant Core. Should the player load video straight from the app's own address when the browser can reach it, and fall back to ingress otherwise? This is the same question as remote playback in the Home Assistant integration plan.
-3. **Home Assistant's components.** Use only Home Assistant's colour roles and design rules, or also reuse its components? Its components are not published as a separate package today, as far as we know; to check with the Frontend maintainers.
+3. **Home Assistant's own components.** The interface uses Web Awesome, the library under them. Home Assistant publishes its own components as `@home-assistant/components`, a beta with a few of them. Open: whether to build on that package once it is stable and holds what the interface needs, such as pickers and dialogs; to check with the Frontend maintainers.
 4. **Theme inside Home Assistant.** How does the panel get the user's theme: through ingress from the page around it, or from the integration that registers the panel? Decided with the panel in the MVP, but the CSS custom properties are named for it now.
 5. **The component prefix and package names**, for example `ca-` and `@camera-assistant/components`. They follow the project's final name.
 6. **Translations.** Which platform the community uses to translate, and when to start.
+7. **Tokens that are left behind.** Every sign-in with a password makes a token. It stays on the server when the browser's storage is cleared or the device is gone, the server keeps a limited number of tokens, and a token has no date and never expires. Open: where a user removes old tokens, how they tell which ones are old, and what the interface does when the server has no room for another. Proposal: Settings lists the tokens with the date each was made and last used, and removes one; a token of the interface expires when it is not used for a long time; without room for a token the interface says so, and the user stays signed in until the page closes. The dates and the expiry change the server's schema.
 
 ## Later, and what this must not block
 

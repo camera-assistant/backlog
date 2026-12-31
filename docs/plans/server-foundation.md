@@ -342,7 +342,10 @@ pattern of the Matter Server, Z-Wave JS and Music Assistant.
 
 - media for playback (HLS playlists, segments, MP4, thumbnails; recorder plan);
 - `/health` for the Home Assistant app watchdog (see health);
-- the web interface's static files.
+- the web interface's files: the built files of one frontend release, read from a folder that the
+  server is pointed to. They hold code and styles and no data, so they are served without
+  sign-in; the sign-in page is one of them. Every route of the interface gets its entry page
+  (web interface plan, "Navigation and links").
 
 The Push AV upload endpoint for Matter cameras is a separate HTTPS listener with mutual TLS. It
 is owned by the Matter plan, not by this API.
@@ -377,8 +380,10 @@ own commands with the same framework and the same rules.
 
 ### Authentication
 
-The API and the web interface always require authentication. The server never needs, and
-never stores, credentials for Home Assistant.
+Commands, events and media always require authentication. Without it the server answers only
+`/health`, the web interface's own files, the greeting of the WebSocket with the server's id
+and versions, and the page that creates the first user while there is none. None of them holds
+camera data. The server never needs, and never stores, credentials for Home Assistant.
 
 - **Users.** The server has its own users with a password (hashed with Argon2 or a similar
   password hash; to confirm in step 6). The first user is created on first start in the web
@@ -392,8 +397,9 @@ never stores, credentials for Home Assistant.
 - **Media links.** A video player cannot always send a header. Playback links therefore carry
   a short-lived signature (HMAC over the path and an expiry time, with the key in
   `secrets.json`). The recorder plan says which paths use it.
-- The WebSocket accepts the token in the first message after server info (`auth/login` with a
-  token or a user and password). Nothing else is accepted before that.
+- The WebSocket accepts the sign-in in the first message after server info: `auth/login` with a
+  token, with a user and password, or with neither. The server accepts the last only through
+  ingress and refuses it from every other address. Nothing else is accepted before that.
 - **The control socket.** The control API on the Unix socket accepts only a peer with an allowed
   user id, and its folder is private to the server. It is never published outside the container,
   and the control API has no other listener.
