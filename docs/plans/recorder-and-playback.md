@@ -354,10 +354,8 @@ playlist covers one track:
   any keyframe, and the video and audio playlists have the same segment boundaries. A playlist
   for an event or a time range starts at a fragment that starts with a keyframe.
 - `EXT-X-DISCONTINUITY` between files whose init ids differ or with a gap between them.
-- `EXT-X-TARGETDURATION` from the longest fragment of a finished playlist. A playlist that
-  still grows names the longest that a fragment can be, the limit for a stream without a
-  keyframe (ingest plan, decision 11), because the tag may not change while the playlist grows.
-- The version number that these tags need according to RFC 8216.
+- `EXT-X-TARGETDURATION` from the longest fragment, and the version number that these tags need
+  according to RFC 8216.
 - Files are served by a media endpoint with HTTP range requests. It reads through the location
   interface (`read a range`), from the primary location when the file is there and from a copy
   when it is not.
@@ -451,10 +449,9 @@ They use the message frame and the error codes of the server foundation plan.
   it starts with the first footage after it. The playlist gives the wall-clock time of what plays
   (`EXT-X-PROGRAM-DATE-TIME`).
 - A range without any footage is `not_found`.
-- **A range that is not finished**, such as the current hour, plays like an event that is still
-  open: its playlist holds what is there and grows, so the player can follow it. The playlist is
-  finished once `end` has passed and no fragment that starts before `end` is still being recorded.
-  An MP4 of such a range holds the whole fragments that are there when it is asked for.
+- **A range that is not finished**, such as the current hour, plays what is there when it is
+  asked for. Its playlist is a finished one that ends at the last whole fragment, and so does its
+  MP4. A client that wants what came after that asks again.
 
 **`recordings/state`** takes no arguments and answers with one entry per camera in the registry.
 The event `recording_state` names the camera whose entry changed, and the client asks for the
@@ -577,9 +574,9 @@ Proposed in this plan (to confirm in review):
    until above the margin, mark the location full when nothing can go, health and logs.
 9. **[server] Protecting a clip (MVP).** `events/protect`, the flag in the index and the event file,
    and the checks in retention and emergency cleanup.
-10. **[server] HLS playback.** Playlists for events and time ranges, open events and unfinished
-    ranges as `EVENT` playlists, the media endpoint with range requests and signed links. Tested
-    in Safari and, through hls.js, in Chrome and Firefox.
+10. **[server] HLS playback.** Playlists for events and time ranges, open events as `EVENT`
+    playlists, the media endpoint with range requests and signed links. Tested in Safari and,
+    through hls.js, in Chrome and Firefox.
 11. **[server] MP4 download.** One file per event or time range with one timeline, served as a
     stream with a known length.
 12. **[server] Stills per event.** The frame choice, the decode (per open question 6), JPEG,
