@@ -354,8 +354,10 @@ playlist covers one track:
   any keyframe, and the video and audio playlists have the same segment boundaries. A playlist
   for an event or a time range starts at a fragment that starts with a keyframe.
 - `EXT-X-DISCONTINUITY` between files whose init ids differ or with a gap between them.
-- `EXT-X-TARGETDURATION` from the longest fragment, and the version number that these tags need
-  according to RFC 8216.
+- `EXT-X-TARGETDURATION` from the longest fragment of a finished playlist. A playlist that
+  still grows names the longest that a fragment can be, the limit for a stream without a
+  keyframe (ingest plan, decision 11), because the tag may not change while the playlist grows.
+- The version number that these tags need according to RFC 8216.
 - Files are served by a media endpoint with HTTP range requests. It reads through the location
   interface (`read a range`), from the primary location when the file is there and from a copy
   when it is not.

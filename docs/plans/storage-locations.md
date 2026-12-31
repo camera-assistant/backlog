@@ -142,13 +142,16 @@ needs no location settings in the API.
   and the periodic check looks again.
 - While the setting is given, it decides which folder is the primary location, and the API
   refuses another primary. Without it, the primary location comes from `config.json`.
-- When it names another folder than the saved one, a folder that holds a marker of this server
-  keeps the id in that marker, so moved footage stays known. A folder without a marker becomes a
-  new location. In both cases the saved one is removed as `locations/remove` does: its files
-  stay.
-- A folder that holds the marker of another server is not used, and its marker is left alone.
-  Nothing records, what is saved stays as it is, and health says that the folder belongs to
-  another server.
+- When it names another folder than the saved one, the marker in that folder decides:
+  - The marker of the saved location: the folder was moved. The server saves the new path, and
+    the location keeps its id, its settings and its rows in the index.
+  - No marker, or the marker of a location of this server that is no longer saved: the folder
+    becomes a new location, and the saved one is removed as `locations/remove` does: its files
+    stay. Footage that the folder already holds is listed after a rebuild of the index.
+  - The marker of another server, or of another location that is saved: the folder is not used,
+    and its marker is left alone. Nothing records, what is saved stays as it is, and health says
+    whose folder it is.
+- A folder with the marker of another server is not used at the first start either.
 - Recording also needs the data folder, for `config.json` and the index.
 
 Without a primary location nothing is recorded. The server starts and does everything else,
@@ -340,7 +343,8 @@ Proposed in this plan (to confirm in review):
    temporary folder. The start-up setting for the folder of recordings: the location it saves in
    `config.json`, the marker file it writes, and the health error when there is no primary
    location. Tests for a start without the setting, with a folder that does not exist, with
-   another folder than the saved one, and with a folder that holds the marker of another server.
+   the saved folder moved, with another folder than the saved one, and with a folder that holds
+   the marker of another server.
 2. **[server] Finding candidate folders.** Parse `/proc/self/mountinfo`, skip pseudo file
    systems and system paths, classify local, removable and network mounts, include automount
    triggers. Unit tests with sample mount tables from Docker, Home Assistant OS and a desktop.
