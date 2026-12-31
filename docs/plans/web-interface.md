@@ -102,7 +102,7 @@ camera-assistant/frontend
 - On the server's own address the interface shows a sign-in page that asks for the user name and the password. After a sign-in with a password it creates an API token named after the browser, keeps the token in the browser's storage and signs in with it from then on. The password is never stored.
 - Signing out revokes that token and removes it from the browser. A token that the server refuses is removed too, and the sign-in page is shown.
 - The interface loads no script from another address than the server's, and the server says so in a content security policy. That keeps the token in the browser's storage out of reach of foreign scripts.
-- The server has a page of its own that creates the first user, `/setup`. It answers every address, and only while there is no user, so a server in a container and a server inside Home Assistant start the same way. The interface asks for that page before it shows the sign-in form, and offers it in place of the form when it answers (open question 1).
+- The server has a page of its own that creates the first user, `/setup`. It answers every address, and only while there is no user. A server inside Home Assistant is the exception: there the page answers only through ingress, because Home Assistant signs the user in and cameras can exist before the server has a user of its own. The interface asks for that page before it shows the sign-in form, and offers it in place of the form when it answers (open question 1).
 
 ### The player (`packages/components`)
 
@@ -131,7 +131,7 @@ camera-assistant/frontend
 8. **Routes are normal paths, with a relative base address from the server.** A link to a page is an ordinary web address, as Home Assistant's own are. The relative base works under every path prefix without a setting, and the server trusts no header for it.
 9. **The browser stays signed in with an API token, not with a cookie.** The server has tokens already, with a list and a way to revoke each one, and the Home Assistant integration signs in the same way. A cookie would be a second way to sign in, with its own protection against requests from other sites.
 10. **Web Awesome for the basic components, through Home Assistant's package.** It is the library under Home Assistant's own components, so the interface looks and behaves like Home Assistant without copying its code.
-11. **The first user is created on a page that every address can open, until that user exists.** A server without a user has no cameras and no recordings yet, so there is nothing to protect. It works the same in a container, where no browser runs on the server itself, and inside Home Assistant. Home Assistant and Music Assistant start this way too.
+11. **The first user is created on a page that every address can open, until that user exists.** A server without a user has no cameras and no recordings yet, so there is nothing to protect, and a container has no browser on the server itself. Home Assistant and Music Assistant start this way too. Inside Home Assistant the page stays behind ingress: there cameras are added without a user of the server's own.
 
 ## Steps
 
@@ -146,7 +146,7 @@ camera-assistant/frontend
 9. **[frontend] Health.** Cameras, storage and the Matter Server connection.
 10. **[documentation] Docs.** A short guide to the interface in the project docs, with screenshots of made-up cameras.
 11. **[server] Serve the interface.** The public listener serves the files of one frontend release from a folder, without sign-in (server foundation plan, "The API"). The server's own paths come first; then a file when the path names one, the entry page with the relative base address for every other path whose last part has no file extension, and "not found" for the rest. The content security policy. The limits of the public listener (the requests on one connection, the time a connection may take, the number of connections at once) are set for a page that loads all its files at once, also over a slow connection. Tests for a route at each depth, for a path prefix, for a request through ingress, and for a file that does not exist.
-12. **[server] First start from every address.** `/setup` answers every address while the server has no user, and no address once the first user is saved (decision 11). Tests for a request from another machine before and after the first user, and through ingress.
+12. **[server] First start from every address.** `/setup` answers every address while the server has no user, and no address once the first user is saved (decision 11). A server that trusts ingress answers it only through ingress. Tests for a request from another machine before and after the first user, with and without ingress.
 
 ## Order
 
