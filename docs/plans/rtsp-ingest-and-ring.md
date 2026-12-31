@@ -167,10 +167,30 @@ appears or goes away.
   needs to rebuild its index from files.
 - Composition time offsets are written when a camera sends B-frames.
 
-**Fragment metadata.** Next to the bytes, the muxer reports to the recorder for each fragment
-pair: camera id, stream, init id, sequence number, wall-clock start, duration, byte size per
-track, whether the video fragment starts with a keyframe, and whether a gap came before it (a lost connection, a timestamp jump, or frames the
-recording dropped because it fell behind).
+**Fragment metadata.** The muxer writes into the pipe in **records**: a header of a fixed
+length with the details, then the bytes that they describe. One pipe carries one recording:
+one stream of one camera, with all its tracks. There are two kinds of record:
+
+| Record | Details in the header | Bytes after it |
+|---|---|---|
+| Init | init id, byte size per track | the init segment of the video, then that of the audio |
+| Fragment pair | sequence number, wall-clock start, duration, whether the video fragment starts with a keyframe, byte size per track | the video fragment, then the audio fragment |
+
+- An init record comes at the start of the recording and with every new init id: at new codec
+  settings and at a gap (a lost connection, a timestamp jump, or frames that the recording
+  dropped because it fell behind). The header does not say which. The recorder sees new settings
+  in the init segment, and a gap in the time that is missing (recorder plan, "The index").
+- The camera and the stream are not in the header. The recorder knows them from the recording
+  whose pipe it reads, so a worker cannot name another camera.
+- A record without audio has size zero for the audio.
+- The header is for the recorder only and never reaches a file. Every detail that the index
+  keeps is in the boxes of a file as well (`mfhd`, `tfdt`, `prft`, the sync flag, the sizes), so
+  an index that is rebuilt from the files is the same as one written from the headers.
+- The recorder does not trust the header: it checks every field, the size against a bound (64 MiB
+  for one record, as for a live output), and the order (an init record first, then sequence
+  numbers that go up by one). A record that breaks a rule ends the recording, and the recorder
+  starts it again as after a crash of the worker.
+- The end of the pipe is the end of the recording. A record that was cut off is dropped.
 
 **Gaps.** After a reconnect or a timestamp jump the muxer starts a new init id, even if
 the codec settings are the same. A consumer then sees a new init segment and knows that time
@@ -398,6 +418,13 @@ Proposed in this plan (to confirm in review):
     promises them. Reason: they cost nothing at run time and weaken no sandbox: a worker that
     runs one may connect only to the port of the stream address, as for an RTSP camera, and the
     source follows only addresses of the same origin.
+14. **The details of a fragment travel in the pipe, in a header before its bytes.** One pipe
+    carries both tracks of a recording. Reason: details and bytes are one ordered stream, so they
+    cannot drift apart or arrive in another order, and a crash cuts both at the same point.
+    rocko's code already writes the pipe of a live HLS output as records behind a header. That
+    header holds only a kind, a keyframe flag, a duration and a length, so a recording gets a
+    header of its own. The process supervisor passes the pipe of a recording on without reading
+    it.
 
 ## Steps
 
@@ -437,12 +464,16 @@ Proposed in this plan (to confirm in review):
    memory bound (the recording's queue bound, 8 MiB by default), because the frames of an
    unfinished fragment are outside the limits of the ring and the queue; that bound stays, and
    the fragment after it is marked as not starting with a keyframe, in its sample flags and in
-   the fragment metadata (decision 4). Tests that feed the sample streams and check the boxes,
-   and a test with a stream that sends no further keyframe.
+   the fragment metadata (decision 4). It also adds the records with the fragment metadata to the
+   pipe of a recording (decision 14), next to the records that rocko's code has for a live HLS
+   output. Tests that feed the sample streams and check the boxes, a test with a stream that sends
+   no further keyframe, and tests that the records are read back whole however the pipe splits
+   them and that a broken header ends the recording.
 5. **[server] Audio into fMP4.** AAC and Opus as their own track, cut at the same moments as
    the video into fragment pairs. rocko's muxer writes video and audio into one `moof` with one
    init segment for both; this step writes one track per init segment and per fragment
-   (decision 5). Tests with each sample stream.
+   (decision 5), and both tracks into the records of the one pipe (decision 14). Tests with each
+   sample stream.
 6. **[server] G.711 conversion.** From rocko: G.711 decoding and an Opus encoder, in the
    camera worker before the muxer; rocko's code converts G.711 and G.722 to Opus for a
    recording. This step encodes to the codec chosen in open question 2, and adds an encoder if

@@ -82,7 +82,8 @@ The segment writer has two halves, one per recorded stream:
 
 - The **muxer** runs in the camera's worker (server foundation plan). It reads frames
   from the stream's ring, turns them into fragments in the format of the ingest plan, and
-  writes them into a pipe.
+  writes them into a pipe. A header before each fragment pair carries its details (ingest plan,
+  "Fragment metadata").
 - The **recorder writer** reads the pipe outside the worker and writes the segment files to the
   primary location (storage plan), the index and the events. A worker cannot write files. The
   recorder is part of the core services, which run in a process of their own; the process
@@ -113,8 +114,8 @@ plan, unchanged.
   **fragments** with the same init id. It is a valid fragmented MP4 file that common players
   open.
 - A segment is **closed** (both files at once) when:
-  - it has reached the target length (open question 1; proposal: about one minute) and the
-    next video fragment starts with a keyframe;
+  - it has reached the target length of 60 seconds (decision 15) and the next video fragment
+    starts with a keyframe;
   - the init id changes (a codec change or a gap; see the ingest plan);
   - recording of the stream stops (event ended in `events` mode, mode changed, camera stopped);
   - the recording fell behind and reported a gap (ingest plan, "The ring").
@@ -124,8 +125,9 @@ plan, unchanged.
   stream that sends no keyframe within a fixed limit (ingest plan, decision 11), so a segment is
   never longer than its target length plus that limit.
 - While a file is open, the writer appends one fragment at a time. It flushes after each
-  fragment and syncs to disk when the file is closed and at a fixed interval while it is open
-  (open question 2). After a crash the file is readable up to the last whole fragment.
+  fragment and syncs to disk when the file is closed and every 5 seconds while it is open, after
+  a whole fragment (decision 16). After a crash of the server the file is readable up to the last
+  whole fragment; after a power cut, up to the last sync.
 
 ### Layout on a location
 
@@ -156,7 +158,10 @@ anyway. One format, one playback path, no copy of video for an event.
 ### The index
 
 The index is the SQLite file `index.db` in the server's data folder (server foundation plan).
-It makes lookups fast. Everything in it can be rebuilt from the files.
+It makes lookups fast. Everything in it can be rebuilt from the files. The recorder uses the
+`rusqlite` crate with the SQLite that the crate brings along (decision 14). Work on the index and
+on files blocks, so it runs on blocking threads and never on the thread that runs the core
+services' loop.
 
 | Table | Rows | Main columns |
 |---|---|---|
@@ -174,7 +179,11 @@ It makes lookups fast. Everything in it can be rebuilt from the files.
 - **Rebuild**: walk `recordings/` and `events/` on every available location. For a segment file,
   read the camera, stream and start from its path, then read only the box headers (`moof`,
   `tfdt`, `prft`, the first sample's sync flag, sizes) to fill in the fragment table and the
-  end. For an event, read the event
+  end. A segment continues the init id of the one before it when its init segment is the same
+  and its first `tfdt` follows on from that segment's last fragment; otherwise it starts an init
+  id, which is where a playlist has a break. It has a gap before it when it starts more than one
+  second after the end of the one before it. The writer goes by the same two rules, so a rebuilt
+  index is the same as the one it replaces. For an event, read the event
   file. A file found on two locations becomes one row in `segments` or `events` and two rows in
   `placements`. The two files of a segment are found by their shared start. A rebuild runs when `index.db` is missing or its schema is unknown, and on
   request through the API.
@@ -282,6 +291,17 @@ Rules:
   unless it is protected.
 - A location where protected footage alone is above `max_gb` gets a health warning; protected
   footage is not deleted.
+- Both limits have a default, which the server writes into the location's settings when the
+  location is added, so a person sees the numbers and can change them:
+  - `keep_days`: 7;
+  - `max_gb`: half of the free space at that moment, in whole GB, at least 1 and at most 100.
+
+**A removed camera.** Removing a camera stops its recording and closes its open files and events.
+It deletes no footage (open question 8 on deleting it on request). The limits belong to the
+location and not to the camera, so retention and emergency cleanup treat that footage like all
+other footage, and it goes when it is the oldest or too old. The index and the paths carry the
+camera's id, so `recordings/spans` and `playback/get` keep answering for that id while footage
+remains.
 
 ### Emergency cleanup
 
@@ -355,9 +375,9 @@ first asked for and stored as `<event_id>.jpg`. Making it means decoding one fra
 server otherwise never does (open question 6 on where that runs). The Matter plan may supply a
 still from the camera itself instead.
 
-**Spans.** `recordings/spans` for a camera and a time range answers with the stretches of
-continuous footage, merged across files. The Media browser uses it now; the timeline uses it
-later.
+**Spans.** `recordings/spans` for a camera and a time range answers with the stretches that have
+footage, merged across files ("The shapes of the commands"). The Media browser uses it now; the
+timeline uses it later.
 
 H.265 recordings play where the browser or the device can decode H.265. The web interface
 shows a clear message where it cannot. Converting video for a viewer is not part of the
@@ -368,10 +388,98 @@ Preview.
 | Commands | Events |
 |---|---|
 | `events/list` (cameras, time range, source, protected; paged with a cursor), `events/get`, `events/protect` | `event_started`, `event_updated`, `event_ended` |
-| `recordings/spans`, `recordings/rebuild_index` | `recording_state` (per camera: recording or not, and why not) |
+| `recordings/spans`, `recordings/state`, `recordings/rebuild_index` | `recording_state` (the recording state of a camera changed) |
 | `playback/get`, `record_clip` | |
 
 HTTP: the HLS playlists, the media endpoint for segment files, the MP4 download and the still.
+
+### The shapes of the commands
+
+They use the message frame and the error codes of the server foundation plan.
+
+- A time is a string in UTC in the form of RFC 3339, with milliseconds and a `Z`. The server
+  always writes this form. From a client it also takes a time without the fraction. Another
+  offset than `Z`, or a fraction of more than three digits, is `invalid_request`.
+- A range includes its `start` and excludes its `end`. A range whose `end` is not after its
+  `start`, or that is longer than the limit of the command, is refused with `invalid_request`.
+- A camera is named `camera_id` here, next to `event_id`. Only the `cameras/` commands and their
+  events call it `id`. A camera that is neither in the registry nor in the index is `not_found`.
+
+**`recordings/spans`**
+
+| Argument | Meaning |
+|---|---|
+| `camera_id` | The camera. |
+| `stream` | Optional: `main` or `sub`. Default: `main`. |
+| `start`, `end` | The range, at most 8 days. |
+
+```json
+{"message_id": "8", "command": "recordings/spans", "args": {"camera_id": "0b5e7c1d2a3f48596a7b8c9d0e1f2a3b", "start": "2030-05-04T22:00:00.000Z", "end": "2030-05-05T22:00:00.000Z"}}
+{"message_id": "8", "result": [
+  {"start": "2030-05-04T22:00:00.000Z", "end": "2030-05-05T09:12:41.480Z"},
+  {"start": "2030-05-05T09:12:58.020Z", "end": "2030-05-05T14:20:06.000Z"}
+]}
+```
+
+- The answer is a list, oldest first, cut to the asked range, and empty when there is no footage.
+- A span ends where footage is missing: where a fragment starts more than one second after the
+  one before it ended. A new segment file or new codec settings do not end it. The times are in
+  the files, so a rebuilt index gives the same spans.
+- A span covers all footage that is on disk, whichever recording mode wrote it.
+- The span of a running recording ends at the last whole fragment. The client asks again to see
+  it grow.
+
+**`playback/get`**
+
+| Argument | Meaning |
+|---|---|
+| `event_id` | An event. Given alone, in place of the arguments below. |
+| `camera_id` | The camera. |
+| `stream` | Optional: `main` or `sub`. Default: `main`. |
+| `start`, `end` | The range, at most one hour. |
+
+```json
+{"message_id": "9", "command": "playback/get", "args": {"camera_id": "0b5e7c1d2a3f48596a7b8c9d0e1f2a3b", "start": "2030-05-05T14:00:00.000Z", "end": "2030-05-05T15:00:00.000Z"}}
+{"message_id": "9", "result": {"hls": "…", "mp4": "…", "expires": "…"}}
+```
+
+- `hls`, `mp4` and `expires` are those of the playback handle above; `expires` is a time. A
+  server that offers no download leaves `mp4` out.
+- Playback starts at the last keyframe at or before `start`. When there is no footage at `start`,
+  it starts with the first footage after it. The playlist gives the wall-clock time of what plays
+  (`EXT-X-PROGRAM-DATE-TIME`).
+- A range without any footage is `not_found`.
+- **A range that is not finished**, such as the current hour, plays what is there when it is
+  asked for. Its playlist is a finished one that ends at the last whole fragment, and so does its
+  MP4. A client that wants what came after that asks again.
+
+**`recordings/state`** takes no arguments and answers with one entry per camera in the registry.
+The event `recording_state` names the camera whose entry changed, and the client asks for the
+list again, as it does after `camera_updated` and `health_changed`. A client subscribes first and
+then asks for the list.
+
+```json
+{"message_id": "10", "result": [
+  {"camera_id": "0b5e7c1d2a3f48596a7b8c9d0e1f2a3b", "state": "recording"},
+  {"camera_id": "7c2f9a4e6b1d40835e9f0a1b2c3d4e5f", "state": "error", "reason": "no_video"}
+]}
+{"event": "recording_state", "data": {"camera_id": "7c2f9a4e6b1d40835e9f0a1b2c3d4e5f"}}
+```
+
+| `state` | `reason` | Meaning |
+|---|---|---|
+| `recording` | left out | Footage is being written. |
+| `idle` | `off` | The recording mode is `off`. |
+| `idle` | `disabled` | The camera is disabled. |
+| `idle` | `no_event` | The mode is `events` and no event is open. |
+| `error` | `no_video` | The camera should be recorded, but it sends no video. |
+| `error` | `no_location` | There is no primary location. |
+| `error` | `location_full` | There is no space, and nothing more can be deleted. |
+| `error` | `location_unavailable` | The location is missing or cannot be written. |
+| `error` | `failed` | The recording failed for another reason. |
+
+The reasons are fixed strings in the schema. The state is that of the main stream; trouble with
+only the substream is a health item. Health gives the details of every error in words.
 
 ## Decisions
 
@@ -398,28 +506,60 @@ Proposed in this plan (to confirm in review):
 9. **Retention lives in the recorder; free space and deletes in the storage manager.** Reason:
    only the recorder knows events and protection; only the storage manager knows the locations.
 10. **The still is made on demand.** Reason: no decoding work for events nobody looks at.
+11. **Spans and playback name one stream, take times as RFC 3339 text and limit the range: 8 days
+    of spans, one hour of playback.** Reason: the control API of the server uses the same time
+    form, and it leaves no doubt about seconds or milliseconds. The limits keep one answer and one
+    playlist small: an hour with a keyframe every two seconds is 1,800 fragments per track. 8 days
+    is a week with room for a clock change. They are starting values. Raising one later breaks no
+    client, lowering one does.
+12. **The recording state has a command for the current value and an event that says which
+    camera changed.** Reason: cameras and health work this way too, so a page that opens later has
+    a starting value, and a client never holds a value older than the answer it asked for. A field
+    on the camera would mix what a person sets with what is happening at the moment, and a health
+    item has no fixed reason that a client can translate.
+13. **Footage is kept for 7 days and up to 100 GB per location by default, and never more than
+    half of the space that was free.** Reason: these are starting values that leave room on a
+    computer that is used for other things as well. One camera fills about 20 to 45 GB a day, so
+    100 GB holds two to five days of it. What people choose in practice can change them.
+14. **The index uses `rusqlite` with its bundled SQLite.** Reason: it is the SQLite that every
+    tool can read, built into the static server without a library on the host. Both crates are
+    under the MIT licence. Its calls block, which fits work on blocking threads. A rewrite of
+    SQLite in Rust exists, but has no version 1.0 yet.
+15. **A segment file is 60 seconds long.** Reason: a starting value. It gives at most about 120
+    files an hour for a stream with audio, retention deletes in steps of a minute, and a damaged
+    file costs a minute. A measurement on a network share can change it (open question 1).
+16. **An open file is synced every 5 seconds.** Reason: a starting value. A power cut then costs
+    about 5 seconds plus the fragment that was being recorded, and at 4 Mbit/s a sync covers about
+    2.5 MB, so its own cost stays small next to the video. A measurement can change it (open
+    question 2).
+17. **Removing a camera deletes no footage; it stays until retention removes it.** Reason:
+    footage is the user's, and removing a camera, perhaps to add it again, must not delete it by
+    itself. The limits belong to the location, so nothing has to be remembered about the camera.
 
 ## Steps
 
 1. **[server] Segment file writer.** Both halves. In the camera worker: a recording that
-   subscribes to the ring and runs the muxer into a pipe (from rocko; the muxer's changes to
-   the fragment format are steps 4 and 5 of the ingest plan). Outside the worker: read the
-   pipe, write files in the layout above through the location interface, close them by the
-   rules above, flush and sync. rocko's code hands the pipe to a client that fetches it once
-   over HTTP; this step has the recorder writer in the core services read it instead, from the
-   read end that the process supervisor hands over. Tests with fragments from the sample
-   streams of the ingest plan, with a fragment that continues a group of pictures past the
-   muxer's bound, and with a reader slower than the camera.
-2. **[server] The index.** Schema with migrations, writes from the writer, queries for spans
-   and for fragments of a time range.
+   subscribes to the ring and runs the muxer into a pipe (from rocko; the muxer's changes to the
+   fragment format are steps 4 and 5 of the ingest plan). Outside the worker: read the records
+   from the pipe and check them (ingest plan, "Fragment metadata"), write files in the layout
+   above through the location interface, close them by the rules above, flush and sync. rocko's
+   code hands the pipe to a client that fetches it once over HTTP; this step has the recorder
+   writer in the core services read it instead, from the read end that the process supervisor
+   hands over. Tests with fragments from the sample streams of the ingest plan, with a fragment
+   that continues a group of pictures past the muxer's bound, and with a reader slower than the
+   camera.
+2. **[server] The index.** `rusqlite` with its bundled SQLite in the static build (decision 14),
+   schema with migrations, writes from the writer, queries for spans and for fragments of a time
+   range.
 3. **[server] Recovery and rebuild.** Repair of open files at start, and the full rebuild from
    the files on all locations. Tests that delete the index, cut files in half and put the same
    file on two locations.
 4. **[server] Recording modes and the event lifecycle.** Off, events and continuous; demand on
    the camera's worker; pre-roll, post-roll and the maximum event length; `open_event`,
-   `update_event`, `close_event`; the event files; `recording_state`. rocko's recordings run
-   for a fixed length (at most one hour by default). Continuous mode, and an event that is
-   extended while it is open, need a recording without a fixed length that runs until the
+   `update_event`, `close_event`; the event files; the recording state, with `recordings/state`
+   and the event `recording_state`; the clean end of a removed camera's recording. rocko's
+   recordings run for a fixed length (at most one hour by default). Continuous mode, and an event
+   that is extended while it is open, need a recording without a fixed length that runs until the
    recorder stops it; this step adds it. A recording ends when its worker ends, so this step
    also starts it again when the worker is back, with a test that ends a worker in the middle
    of a continuous recording and of an open event.
@@ -427,8 +567,9 @@ Proposed in this plan (to confirm in review):
    Matter side.
 6. **[server] Intake of uploaded segments.** `intake_init` and `intake_segment` for the Matter plan, with a test
    that feeds segments in the layout that Matter cameras upload.
-7. **[server] Retention by age and size.** Per location limits, the never-delete rules, removal
-   of event rows, the warning for protected footage. Tests on a fake location with a clock.
+7. **[server] Retention by age and size.** Per location limits with their defaults, the
+   never-delete rules, removal of event rows, the warning for protected footage. Tests on a fake
+   location with a clock, also with footage of a camera that is no longer in the registry.
 8. **[server] Emergency cleanup.** React to "low on space" from the storage manager, delete
    until above the margin, mark the location full when nothing can go, health and logs.
 9. **[server] Protecting a clip (MVP).** `events/protect`, the flag in the index and the event file,
@@ -441,7 +582,8 @@ Proposed in this plan (to confirm in review):
 12. **[server] Stills per event.** The frame choice, the decode (per open question 6), JPEG,
     storage next to the event file, and a placeholder while it is made.
 13. **[server] Events and recordings API.** `events/list`, `events/get`, `recordings/spans`,
-    `playback/get`, `recordings/rebuild_index`, and the events, with paging.
+    `playback/get`, `recordings/rebuild_index`, and the events, with paging. Fields, limits and
+    errors as in "The shapes of the commands".
 
 ## Order
 
@@ -457,10 +599,12 @@ then small. Steps 10 and 11 need step 2. Step 12 needs step 4 and the answer to 
 
 1. **How long is a segment file?** Longer files mean fewer files on a network share; shorter
    files mean retention can delete in finer steps and less is lost when a file is damaged.
-   Proposal: about one minute, always ending at a fragment boundary.
+   Decision 15 starts with 60 seconds. To measure: listing, opening and deleting that many files
+   on a network share, with several cameras.
 2. **How often to sync to disk?** Syncing after every fragment is safe but wears out eMMC and is
-   slow on a network share. Proposal: sync when a file closes and every few seconds while it is
-   open; measure on a Green.
+   slow on a network share. Decision 16 starts with every 5 seconds and when a file closes. To
+   measure on a Green and on a network share: how long a sync takes with several cameras, and how
+   much more is written to eMMC than the video itself.
 3. **Defaults for pre-roll and post-roll?** Pre-roll is a per-camera setting (the web interface
    plan offers it); its default and maximum are still to be set, and the maximum decides the
    ring's memory. Proposal: a few seconds by default, and a post-roll of a few seconds that is
@@ -480,7 +624,10 @@ then small. Steps 10 and 11 need step 2. Step 12 needs step 4 and the answer to 
    link is the shortest path. Through Supervisor ingress, video passes through Home
    Assistant's process. The integration plan decides what the Media browser uses; this plan
    only needs to serve both.
-8. **What happens to footage of a removed camera?** Proposal: it stays until retention removes
+8. **What happens to footage of a removed camera?** It stays until retention removes it (decision
+   17). Open: how a person deletes that footage at once. The web interface plan asks whether to
+   keep the recordings when a camera is removed, and no command deletes them. Also open: where
+   the camera's name is kept. Proposal: a small file in the camera's folder keeps
    it, and the web interface lists it under the removed camera's name.
 
 ## Later, and what this must not block
