@@ -156,7 +156,7 @@ camera-assistant/frontend
 - Step 6 needs step 1 and the server's playback URLs. It can be built against a static HLS test stream before the server serves recordings.
 - Step 10 comes last.
 - Step 11 needs the release archive of step 1 and the server's public listener. Until it lands, steps 3 to 9 are built against the build tool's own development server, which writes the same base address.
-- Step 12 stands alone on the server's public listener.
+- Step 12 needs the authentication step of the server foundation plan, which brings the users, the trust in ingress and the first-start page. It needs no other step of this plan.
 
 ## Open questions
 
