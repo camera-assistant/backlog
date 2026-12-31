@@ -262,6 +262,21 @@ Rules:
   credentials from an address on input and stores them in `credentials`.
 - The API never returns a password or an address with a password in it, also not in errors or
   logs.
+- The API returns a stream address without its path and query, because a camera can carry a
+  secret there too. A record says whether credentials are saved (`authenticated`), never what
+  they are.
+- `cameras/update` names only the fields it changes, and that is its only shape. What it leaves
+  out stays as saved, the hidden part of an address and the credentials included. So a client
+  can rename a camera without knowing either, and two clients that each change another field
+  do not write over each other.
+- Saved credentials only go where they went before. When a camera has saved credentials, a
+  change that gives an address another scheme, host or port than the saved addresses have names
+  the credentials again, or it is refused.
+- A refused camera names the rule it breaks, as a fixed string in the schema and without the
+  address, and the field when the rule is about one field, so a client can show its own text in
+  the right place. A rule about several fields or about all cameras together names no field:
+  the number of streams, an address that another camera uses, an address that is too long with
+  its credentials.
 - A camera with `owner: home_assistant` refuses changes from other clients, except for the
   settings that the app's own interface manages in the Preview (recording mode, streams and
   pre-roll).
@@ -385,6 +400,10 @@ never stores, credentials for Home Assistant.
   interface.
 - **Tokens.** A user can create long-lived API tokens. The Home Assistant integration uses one.
   The server stores only a hash of each token.
+- **Sign-in attempts.** Attempts with a password are limited per address and in total. An
+  attempt over the limit is refused with an error code of its own and the seconds to wait, so a
+  client can tell it from a wrong password. Over the limit in total the seconds are the
+  earliest moment, not a promise, because other addresses use the same room.
 - **Ingress.** On Home Assistant OS the web interface is shown as a panel through Supervisor
   ingress. Requests that come from the Supervisor's ingress proxy carry the Home Assistant
   user; the server trusts them only from the ingress source address, and maps them to an
@@ -574,12 +593,18 @@ Proposed in this plan (to confirm in review):
    step adds levels at run time and `logs/get`.
 9. **[documentation] API reference.** A page generated from the schema export, with an example
    session (connect, authenticate, list cameras, subscribe).
+10. **[server] Camera changes and refusals for the web interface.** The saved-credentials flag on
+    the camera record; a change that names only the fields it changes as the only shape of
+    `cameras/update`, with the rule for saved credentials and another scheme, host or port; the
+    rule, and the field where there is one, in the error of a refused camera; the error code and
+    the waiting time of a sign-in over the limit. The schema and its tests.
 
 ## Order
 
 Step 1 needs the workspace of the project setup plan. Steps 1 and 2 come first. Step 3 follows step 1. Step 4 needs steps 2 and 3. Step 5 needs
 step 1 and can run next to steps 3 and 4; the camera commands land once step 4 is in. Step 6
 needs step 5. Steps 7 and 8 need only step 1 and can start at any time. Step 9 needs step 5.
+Step 10 needs steps 4 to 6.
 
 The other plans can start their own work as soon as steps 1 and 2 are in: ingest and the
 ring need the process supervisor; the recorder and the storage manager need the config store and

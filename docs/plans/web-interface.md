@@ -65,7 +65,7 @@ camera-assistant/frontend
 - *A camera's page.* Opened from the list. It shows the live picture when the server offers live view, whether the camera is recording, the recorded hours of a day and the camera's last events. The recording row opens the camera's recording settings. Picking an hour plays it in the place of the live picture and puts the time in the address; a link with `?t=<time>` opens the hour that holds that moment and starts there. The timeline later takes the place of the hours, without a change to the page or its links.
 - *Add an RTSP stream by address.* Fields: name, main stream URL, optional substream URL, user name and password. A "test connection" button asks the server to open the stream and shows codec, resolution and audio, or the error. The password is never shown again after saving.
 - *Pick a Matter camera.* The interface lists the camera endpoints the server sees through the Matter Server, with whether each can upload recordings (Push AV). Picking one asks the server to set it up, and shows the progress and any error. When no Matter Server is connected, the page says how to connect one (its address is a setting).
-- Edit the name and stream addresses; remove a camera, with a question whether to keep its recordings.
+- Edit the name and stream addresses. A saved address shows without its path and query, and stays as saved unless a new one is entered. For a camera with a saved user name and password, a new address with another scheme, host or port needs them again (server foundation plan, "Camera registry"). Remove a camera, with a question whether to keep its recordings.
 
 **Events.**
 

@@ -313,8 +313,14 @@ foundation plan, "Media links"), so a player can fetch it without a header.
 answers with the addresses a client can use and when they expire:
 
 ```json
-{"hls": "/api/playback/….m3u8?exp=…&sig=…", "mp4": "/api/download/….mp4?exp=…&sig=…", "expires": …}
+{"hls": "media/….m3u8?expires=…&signature=…", "mp4": "media/….mp4?expires=…&signature=…", "expires": …}
 ```
+
+The addresses are below the server's `/media/` and have no leading `/`. A client resolves them
+against the server's root as it reaches the server, with its path prefix and a closing `/`
+(`https://host/prefix/`), not against the address of a page or of the WebSocket. So they also
+work under a path prefix such as ingress. The signature covers the path as the server receives
+it, so a proxy in front of the server takes its own prefix off, as ingress does.
 
 The Home Assistant integration turns this into a playback handle for the Media browser (its
 own plan).
@@ -326,7 +332,9 @@ playlist covers one track:
 
 - `EXT-X-PLAYLIST-TYPE:VOD` and `EXT-X-ENDLIST` for footage that is finished;
   `EXT-X-PLAYLIST-TYPE:EVENT` without `EXT-X-ENDLIST` for an event that is still open, so a
-  player can follow it.
+  player can follow it. The multivariant playlist of such an event carries
+  `EXT-X-START:TIME-OFFSET=0`, so a player starts at the beginning of the event and not near
+  its end.
 - For each segment file of the track: `EXT-X-MAP` with the file's address and the byte range
   of its init segment, and `EXT-X-PROGRAM-DATE-TIME` with its wall-clock start.
 - For each fragment of the file: `EXTINF` with its duration and `EXT-X-BYTERANGE` with its size
@@ -482,6 +490,17 @@ then small. Steps 10 and 11 need step 2. Step 12 needs step 4 and the answer to 
    only needs to serve both.
 8. **What happens to footage of a removed camera?** Proposal: it stays until retention removes
    it, and the web interface lists it under the removed camera's name.
+9. **How long does a media link live, and what does it cover?** A player fetches the files that
+   a playlist names for as long as it plays, fetches the playlist of an open event again and
+   again from one address, and fetches a new range of an MP4 after a seek. A link that lives a
+   minute and covers one path ends all three after that minute. Options: (a) the links of
+   `playback/get` cover every file of that playback, the playlists and the segment files they
+   name, and live as long as a playback can take, such as some hours; (b) links stay short and
+   the server writes new ones into every playlist it serves, which does not help a player that
+   has the playlist already, or an MP4; (c) links stay short and the client asks `playback/get`
+   again and swaps them, which a browser's own HLS player cannot do inside a playlist. What
+   decides it: how long a leaked link may stay useful, against what players can do. Proposal:
+   (a), with the moment in `expires`, so a client knows when to ask again.
 
 ## Later, and what this must not block
 
